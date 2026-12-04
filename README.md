@@ -22,8 +22,8 @@ gcc -std=c11 -Wall -Wextra -Wpedantic -g tests.c src/board.c -o board_tests.exe
 PowerShell中运行：
 
 ```powershell
-.oard_demo.exe
-.oard_tests.exe
+.\board_demo.exe
+.\board_tests.exe
 ```
 
 演示输入四个整数，如 `0 0 0 1`。坐标从0至7，分别为两个格子的行、列。
