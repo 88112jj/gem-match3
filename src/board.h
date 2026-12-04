@@ -1,0 +1,26 @@
+#ifndef BOARD_H
+#define BOARD_H
+#include "gems.h"
+
+#define BOARD_ROWS 8
+#define BOARD_COLS 8
+
+/* 一个坐标变量同时保存行、列。这里全部从0开始编号。 */
+typedef struct { int r, c; } cell_t;
+
+/* 棋盘是一个结构体，里面有一个二维数组。
+   每个数组元素保存宝石种类，不是结点，也不需要next。 */
+typedef struct {
+    gem_t grid[BOARD_ROWS][BOARD_COLS];
+} board_t;
+
+/* .h只声明对外函数，函数体写在board.c。
+   后续版本再添加初始化、下落等接口，本版没有空壳函数。 */
+int board_in_bounds(int r, int c);
+int board_adjacent(cell_t a, cell_t b);
+
+/* 交换合法坐标中的值，直接修改调用者的棋盘。
+   空指针或越界坐标：直接返回，棋盘不改变。
+   不限制相邻、不检查能否消除、不扣步数，这些由调用方决定。 */
+void board_swap(board_t *b, cell_t a, cell_t c);
+#endif
