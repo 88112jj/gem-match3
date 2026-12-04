@@ -11,6 +11,76 @@ static int same_board(const board_t *a, const board_t *b)
     return 1;
 }
 
+/* 枚举每列256种空位分布，用“先收集、后填入”构造独立预期结果。 */
+static void test_v02(void)
+{
+    for (int col=0; col<8; ++col) for (int mask=0; mask<256; ++mask) {
+        board_t b={0}, expected={0};
+        gem_t kept[8]; int n=0, moves=0;
+        fall_t out[64];
+        for (int r=0;r<8;++r) if (mask & (1<<r)) {
+            b.grid[r][col]=(gem_t)(r%5+1);
+            kept[n++]=b.grid[r][col];
+        }
+        for (int j=0;j<n;++j) expected.grid[8-n+j][col]=kept[j];
+        int target=8-n;
+        for (int r=0;r<8;++r) if (b.grid[r][col]!=GEM_EMPTY) {
+            if (r!=target) ++moves;
+            ++target;
+        }
+        board_t before=b;
+        int got=board_gravity(&b,out,64);
+        assert(got==moves && same_board(&b,&expected));
+        int used[8]={0};
+        for (int j=0;j<got;++j) {
+            fall_t f=out[j];
+            assert(f.from.c==col && f.to.c==col && f.col==col);
+            assert(f.from.r>=0 && f.to.r<8 && f.from.r<f.to.r);
+            assert(!used[f.to.r]); used[f.to.r]=1;
+            assert(before.grid[f.from.r][col]!=GEM_EMPTY);
+            assert(before.grid[f.from.r][col]==b.grid[f.to.r][col]);
+        }
+        assert(board_gravity(&b,out,64)==0);
+    }
+    puts("PASS: 2048 column patterns, order, movement records, repeat gravity");
+    board_t b={0},before; fall_t out[64];
+    b.grid[0][0]=GEM_R; before=b;
+    out[0].col=123;
+    assert(board_gravity(&b,out,0)==-1 && same_board(&b,&before));
+    assert(out[0].col==123);
+    assert(board_gravity(&b,0,64)==-1);
+    assert(board_gravity(0,out,64)==-1);
+    assert(board_gravity(&b,out,-1)==-1);
+    assert(board_gravity(&b,out,1)==1); /* 恰好够一条记录。 */
+    board_clone(&b,&before); b.grid[7][0]=GEM_B;
+    assert(before.grid[7][0]==GEM_R);
+    board_clone(&b,&b); assert(b.grid[7][0]==GEM_B);
+    board_clone(0,&b); board_clone(&b,0);
+    unsigned seed=42, other=42;
+    board_t copy=b;
+    assert(board_refill(&b,&seed)==63);
+    assert(board_refill(&copy,&other)==63);
+    assert(same_board(&b,&copy) && seed==other);
+    assert(b.grid[7][0]==GEM_B);
+    for(int r=0;r<8;++r) for(int c=0;c<8;++c)
+        assert(b.grid[r][c]>=GEM_R && b.grid[r][c]<GEM_KIND_NUM);
+    other=seed;
+    assert(board_refill(&b,&seed)==0 && seed==other);
+    assert(board_refill(&b,0)==-1 && same_board(&b,&copy));
+    assert(board_refill(0,&seed)==-1 && seed==other);
+    b.grid[0][0]=GEM_KIND_NUM; before=b;
+    assert(board_refill(&b,&seed)==-1 && seed==other && same_board(&b,&before));
+    assert(board_gravity(&b,out,64)==-1 && same_board(&b,&before));
+    board_t empty={0}; seed=0;
+    assert(board_refill(&empty,&seed)==64);
+    /* 八列同时移动，检查总记录数量。 */
+    for(int r=0;r<8;++r) for(int c=0;c<8;++c)
+        empty.grid[r][c]=r==7 ? GEM_EMPTY : GEM_R;
+    assert(board_gravity(&empty,out,64)==56);
+    assert(board_gravity(&empty,out,64)==0);
+    puts("PASS: capacity, clone independence, refill, seed replay, invalid inputs");
+}
+
 int main(void)
 {
     /* 对边界附近的所有坐标进行检查。 */
@@ -53,6 +123,7 @@ int main(void)
     assert(same_board(&actual,&original));
     board_swap(0,(cell_t){0,0},(cell_t){0,1});
     puts("PASS: invalid coordinates and null pointer");
+    test_v02();
     puts("ALL TESTS PASSED");
     return 0;
 }

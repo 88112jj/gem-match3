@@ -13,7 +13,7 @@ static void print_board(const board_t *b)
     }
 }
 
-int main(void)
+static int swap_demo(void)
 {
     board_t board;
     /* 固定演示数据，不是正式随机初始化。每次运行都一样，方便复现。
@@ -23,7 +23,7 @@ int main(void)
             board.grid[r][c] = (gem_t)((r + c) % 5 + 1);
         }
     }
-    puts("Board demo v0.1: rows and columns are numbered 0..7.");
+    puts("Board swap demo v0.2: rows and columns are numbered 0..7.");
     print_board(&board);
     puts("Enter r1 c1 r2 c2, for example: 0 0 0 1");
     cell_t a, b;
@@ -44,5 +44,37 @@ int main(void)
     board_swap(&board, a, b);
     puts("AFTER SWAP (match validation is not implemented in v0.1):");
     print_board(&board);
+    return 0;
+}
+
+/* 第二版演示：输入1演示交换，输入2演示下落和补充。 */
+int main(void)
+{
+    int mode;
+    puts("v0.2: enter 1 for swap, 2 for gravity/refill/clone:");
+    if (scanf("%d",&mode)!=1) return 1;
+    if (mode==1) return swap_demo();
+    if (mode!=2) { puts("INVALID MODE"); return 1; }
+    board_t board, backup;
+    for(int r=0;r<8;++r) for(int c=0;c<8;++c)
+        board.grid[r][c]=(gem_t)((r+c)%5+1);
+    /* 人为挖空只用于模拟B消除后的棋盘，不是实际匹配算法。 */
+    for(int c=0;c<8;++c) board.grid[5][c]=GEM_EMPTY;
+    board.grid[2][0]=GEM_EMPTY;
+    board_clone(&board,&backup);
+    puts("BEFORE:"); print_board(&board);
+    fall_t falls[64];
+    int count=board_gravity(&board,falls,64);
+    if(count<0) return 1;
+    printf("MOVED=%d\n",count);
+    puts("AFTER GRAVITY:"); print_board(&board);
+    for(int i=0;i<count;++i)
+        printf("(%d,%d) -> (%d,%d)\n",falls[i].from.r,falls[i].from.c,
+               falls[i].to.r,falls[i].to.c);
+    printf("SECOND GRAVITY=%d\n",board_gravity(&board,falls,64));
+    unsigned seed=42;
+    printf("REFILLED=%d\n",board_refill(&board,&seed));
+    puts("AFTER REFILL:"); print_board(&board);
+    puts("BACKUP (unchanged):"); print_board(&backup);
     return 0;
 }

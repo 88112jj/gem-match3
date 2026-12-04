@@ -23,4 +23,19 @@ int board_adjacent(cell_t a, cell_t b);
    空指针或越界坐标：直接返回，棋盘不改变。
    不限制相邻、不检查能否消除、不扣步数，这些由调用方决定。 */
 void board_swap(board_t *b, cell_t a, cell_t c);
+/* 一条实际移动。col表示列号，不是颜色；等于from.c和to.c。 */
+typedef struct { cell_t from, to; int col; } fall_t;
+
+/* 成功返回实际移动条数，未移动返回0。
+   b/out为空、棋盘种类非法、cap不足时返回-1，棋盘及out均不变。
+   out必须指向至少cap个fall_t的空间，建议预留64条。 */
+int board_gravity(board_t *b, fall_t out[], int cap);
+
+/* 只补空格，成功返回填充数量；参数或棋盘非法返回-1且不修改。
+   seed保存随机状态，每补一个格子就更新。允许补出三连。
+   调用方保证seed不与棋盘内存重叠。 */
+int board_refill(board_t *b, unsigned *seed);
+
+/* 复制完整棋盘；空指针直接返回，自身复制允许。 */
+void board_clone(const board_t *src, board_t *dst);
 #endif

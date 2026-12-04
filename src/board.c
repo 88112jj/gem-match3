@@ -48,3 +48,84 @@ void board_swap(board_t *b, cell_t a, cell_t c)
     /* 修改的是b所指向的原棋盘，不是b这个地址变量本身。
        因此不必返回棋盘，也不需要二级指针。 */
 }
+
+/* 本文件内部检查，不作为公共接口。先检查完整棋盘，避免改到一半报错。 */
+static int board_values_valid(const board_t *b)
+{
+    if (b == 0) return 0;
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            if (b->grid[r][c] < GEM_EMPTY || b->grid[r][c] >= GEM_KIND_NUM)
+                return 0;
+    return 1;
+}
+
+void board_clone(const board_t *src, board_t *dst)
+{
+    if (src == 0 || dst == 0) return;
+    /* 结构体可以整体赋值，其中的数组内容也会一起复制。
+       这不是复制一个指向同一数组的指针，两份棋盘互相独立。 */
+    *dst = *src;
+}
+
+int board_gravity(board_t *b, fall_t out[], int cap)
+{
+    if (!board_values_valid(b) || out == 0 || cap < 0) return -1;
+
+    /* 先在副本中计算。记录空间不够时，可以保持原棋盘不变。 */
+    board_t next = *b;
+    fall_t records[BOARD_ROWS * BOARD_COLS];
+    int count = 0;
+    for (int c = 0; c < BOARD_COLS; ++c) {
+        /* write是下一个宝石应放入的行号，不是C语言指针变量。 */
+        int write = BOARD_ROWS - 1;
+        for (int read = BOARD_ROWS - 1; read >= 0; --read) {
+            gem_t value = next.grid[read][c];
+            if (value == GEM_EMPTY) continue;  /* 空格不占用目标位置。 */
+            if (read != write) {
+                next.grid[write][c] = value;
+                records[count].from = (cell_t){read, c};
+                records[count].to = (cell_t){write, c};
+                records[count].col = c;
+                ++count;
+            }
+            /* 不论有没有实际移动，这颗宝石都占好了一个位置。 */
+            --write;
+        }
+        /* 非空宝石已经排到底部，顶部残留的旧内容统一清零。 */
+        while (write >= 0) {
+            next.grid[write][c] = GEM_EMPTY;
+            --write;
+        }
+    }
+    if (count > cap) return -1;
+    /* 空间够才提交结果；输出顺序是列号递增，每列从下向上。 */
+    *b = next;
+    for (int i = 0; i < count; ++i) out[i] = records[i];
+    return count;
+}
+
+/* 使用自己传入的随机状态，不调用srand，不改变全局随机状态。
+   这里是简单的32位线性同余发生器，用于游戏补充，不用于安全用途。 */
+static unsigned next_random(unsigned *seed)
+{
+    /* Windows目标平台unsigned为32位，无符号溢出按模2^32计算。 */
+    *seed = *seed * 1664525u + 1013904223u;
+    return *seed;
+}
+
+int board_refill(board_t *b, unsigned *seed)
+{
+    if (!board_values_valid(b) || seed == 0) return -1;
+    int count = 0;
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            if (b->grid[r][c] == GEM_EMPTY) {
+                unsigned value = next_random(seed);
+                b->grid[r][c] = (gem_t)(value % (GEM_KIND_NUM - 1) + 1);
+                ++count;
+            }
+        }
+    }
+    return count;
+}
