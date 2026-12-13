@@ -1,0 +1,199 @@
+#include <stdio.h>
+#include <string.h>
+#include "src/controller.h"
+
+static int fails = 0;
+
+#define CHECK(cond, msg) do {                         \
+    if (cond) printf("  PASS  %s\n", msg);             \
+    else { printf("  FAIL  %s\n", msg); fails++; }     \
+} while (0)
+
+static int same_board(const board_t *a, const board_t *b)
+{
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            if (a->grid[r][c] != b->grid[r][c]) return 0;
+    return 1;
+}
+
+/* 安静棋盘：任何方向都不会出现三连 */
+static void quiet_board(board_t *b)
+{
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            b->grid[r][c] = (gem_t)((r + 2 * c) % 5 + 1);
+}
+
+/* 制造一次有效交换：把 (0,1) 与 (1,1) 换，让第 0 行变成 RRR */
+static void crafted_board(board_t *b)
+{
+    quiet_board(b);
+    b->grid[0][0] = GEM_R;
+    b->grid[0][2] = GEM_R;
+    b->grid[0][1] = GEM_G;
+    b->grid[1][1] = GEM_R;
+}
+
+int main(void)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);   /* 断言中断时不丢输出 */
+    printf("== 1. 状态机 ==============================\n");
+    CHECK(state_can_go(ST_WAIT, ST_SWAP) == 1, "WAIT -> SWAP 合法");
+    CHECK(state_can_go(ST_WAIT, ST_CLEAR) == 0, "WAIT -> CLEAR 非法（不能跳步）");
+    CHECK(state_can_go(ST_SWAP, ST_VALIDATE) == 1, "SWAP -> VALIDATE 合法");
+    CHECK(state_can_go(ST_VALIDATE, ST_WAIT) == 1, "VALIDATE -> WAIT 合法（非法交换回落）");
+    CHECK(state_can_go(ST_SETTLE, ST_OVER) == 1, "SETTLE -> OVER 合法");
+    CHECK(strcmp(state_name(ST_RESCAN), "RESCAN") == 0, "状态名可读");
+
+    printf("== 2. 无效交换：棋盘/步数都不能变 =========\n");
+    {
+        board_t init; quiet_board(&init);
+        game_t g; game_new_with_board(&g, 0, 1u, &init);
+        board_t before = g.b;
+        int moves = g.moves_left;
+
+        cell_t a = {3, 3}, b = {3, 4};
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+
+        CHECK(ok == 0 && tr.valid == 0, "无匹配的交换被判为无效");
+        CHECK(same_board(&g.b, &before), "棋盘逐格恢复原状");
+        CHECK(g.moves_left == moves, "步数没有扣");
+        CHECK(g.state == ST_WAIT, "状态回到 WAIT");
+        CHECK(g.undo.sp == 0, "撤销栈没有残留");
+        CHECK(strlen(tr.message) > 0, "给了玩家一句提示");
+    }
+
+    printf("== 3. 有效交换：计分、连锁、无空格 ========\n");
+    {
+        board_t init; crafted_board(&init);
+        game_t g; game_new_with_board(&g, 0, 2u, &init);
+
+        match_result_t pre; match_scan(&g.b, &pre);
+        CHECK(pre.cells.count == 0, "摆盘阶段本身没有三连");
+
+        cell_t a = {0, 1}, b = {1, 1};
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+
+        CHECK(ok == 1 && tr.valid == 1, "形成 RRR，交换有效");
+        CHECK(tr.score_gained > 0, "有得分");
+        CHECK(g.score == tr.score_gained, "总分等于本回合得分");
+        CHECK(g.moves_left == 19, "步数扣了 1");
+        CHECK(tr.round_count >= 1 && tr.round_count <= MAX_CASCADE, "级联轮数在合法区间");
+
+        int empty = 0;
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                if (g.b.grid[r][c] == GEM_EMPTY) empty++;
+        CHECK(empty == 0, "回合结束后棋盘没有空格");
+        CHECK(g.state == ST_WAIT, "状态回到 WAIT 等待下一次输入");
+    }
+
+    printf("== 4. 撤销：棋盘与分数同时回滚 ============\n");
+    {
+        board_t init; crafted_board(&init);
+        game_t g; game_new_with_board(&g, 0, 3u, &init);
+        board_t before = g.b;
+        int score0 = g.score, moves0 = g.moves_left;
+
+        cell_t a = {0, 1}, b = {1, 1};
+        turn_result_t tr;
+        controller_attempt_swap(&g, a, b, &tr);
+        CHECK(g.score > score0, "交换后分数上涨");
+
+        int undone = controller_undo(&g);
+        CHECK(undone == 1, "撤销成功");
+        CHECK(same_board(&g.b, &before), "棋盘与交换前逐格一致");
+        CHECK(g.score == score0, "分数回到交换前");
+        CHECK(g.moves_left == moves0, "步数回到交换前");
+
+        CHECK(controller_can_undo(&g) == 0, "栈空后不能再撤销");
+        CHECK(controller_undo(&g) == 0, "栈空时撤销返回 0");
+    }
+
+    printf("== 4b. 撤销后重走同一步必须完全复现（种子）====\n");
+    {
+        board_t init; crafted_board(&init);
+        game_t g; game_new_with_board(&g, 0, 99u, &init);
+        cell_t a = {0, 1}, b = {1, 1};
+        turn_result_t tr;
+
+        controller_attempt_swap(&g, a, b, &tr);
+        board_t after_first  = g.b;
+        int     score_first  = g.score;
+        unsigned seed_first  = g.seed;
+
+        controller_undo(&g);
+        CHECK(g.seed != seed_first, "撤销把随机种子也回退了");
+
+        controller_attempt_swap(&g, a, b, &tr);
+        CHECK(same_board(&g.b, &after_first), "重走同一步，棋盘完全一致（补出的宝石相同）");
+        CHECK(g.score == score_first, "重走同一步，分数一致");
+        CHECK(g.seed == seed_first, "重走同一步，种子状态一致");
+    }
+
+    printf("== 5. 边界与非法输入 =====================\n");
+    {
+        board_t init; quiet_board(&init);
+        game_t g; game_new_with_board(&g, 0, 4u, &init);
+        int moves = g.moves_left;
+        turn_result_t tr;
+
+        CHECK(controller_attempt_swap(&g, (cell_t){-1, 0}, (cell_t){0, 0}, &tr) == 0, "越界坐标被拒");
+        CHECK(controller_attempt_swap(&g, (cell_t){0, 0}, (cell_t){5, 5}, &tr) == 0, "不相邻被拒");
+        CHECK(controller_attempt_swap(&g, (cell_t){7, 7}, (cell_t){8, 7}, &tr) == 0, "右下边界越界被拒");
+        CHECK(g.moves_left == moves, "以上操作都不扣步数");
+        CHECK(g.state == ST_WAIT, "状态没有被打乱");
+    }
+
+    printf("== 6. 计分倍率（长度/级联）===============\n");
+    {
+        round_t rd; memset(&rd, 0, sizeof rd);
+        rd.cleared.count = 3;
+        rd.score = 100;
+        CHECK(score_for_round(&rd, 1) == 100, "第 1 轮不加成");
+        CHECK(score_for_round(&rd, 3) == 300, "第 3 轮 3 倍");
+        CHECK(score_for_round(&rd, 9) == 500, "倍率上限 5 倍");
+        CHECK(score_for_round(&rd, 0) == 100, "异常轮次按 1 倍处理");
+    }
+
+    printf("== 7. 关卡胜负判定 =======================\n");
+    {
+        board_t init; crafted_board(&init);
+        game_t g; game_new_with_board(&g, 0, 5u, &init);
+        g.score = 799;                       /* 目标 800，差 1 分 */
+        cell_t a = {0, 1}, b = {1, 1};
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+        CHECK(ok == 1 && tr.status == STATUS_WIN, "达到目标分后判胜");
+        CHECK(g.state == ST_OVER, "状态转为 OVER");
+
+        board_t init2; crafted_board(&init2);
+        game_t g2; game_new_with_board(&g2, 0, 6u, &init2);
+        g2.moves_left = 1;                   /* 步数只剩 1 */
+        g2.target_score = 999999;            /* 目标必然达不到 */
+        controller_attempt_swap(&g2, a, b, &tr);
+        CHECK(tr.status == STATUS_LOSE, "步数用尽判负");
+    }
+
+    printf("== 8. 日志：顺序追加且能导出 =============\n");
+    {
+        board_t init; crafted_board(&init);
+        game_t g; game_new_with_board(&g, 0, 7u, &init);
+        cell_t a = {0, 1}, b = {1, 1};
+        turn_result_t tr;
+        controller_attempt_swap(&g, a, b, &tr);
+        CHECK(g.log.len >= 2, "一回合至少写入 2 条日志");
+
+        int n = log_export(&g.log, "session_log.txt");
+        CHECK(n == g.log.len, "日志条数与内存一致");
+        FILE *fp = fopen("session_log.txt", "r");
+        CHECK(fp != NULL, "日志文件已生成");
+        if (fp) fclose(fp);
+    }
+
+    printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
+    return fails ? 1 : 0;
+}

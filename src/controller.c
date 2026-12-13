@@ -1,0 +1,252 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "controller.h"
+
+/* ============================================================
+   关卡配置：要改难度只改这张表
+   ============================================================ */
+typedef struct {
+    goal_kind_t goal;
+    int         moves;
+    int         target_score;
+    gem_t       gem;
+    int         count;
+} level_cfg_t;
+
+static const level_cfg_t LEVELS[] = {
+    /* 第 1 关：限步得分 */
+    { GOAL_SCORE,   20,  800, GEM_EMPTY,  0 },
+    /* 第 2 关：收集红宝石 */
+    { GOAL_COLLECT, 25,    0, GEM_R,     18 },
+    /* 第 3 关：高难度得分 */
+    { GOAL_SCORE,   30, 2000, GEM_EMPTY,  0 },
+};
+#define LEVEL_COUNT ((int)(sizeof LEVELS / sizeof LEVELS[0]))
+
+/* ============================================================
+   临时占位：随机开局
+   TODO(A): A 交付 board_init_random 后，删除下面两个函数，改调 board_init_random。
+   ============================================================ */
+static void dev_fill_random(board_t *b, unsigned *seed)
+{
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            *seed = *seed * 1103515245u + 12345u;
+            b->grid[r][c] = (gem_t)((*seed >> 16) % 5 + 1);
+        }
+    }
+}
+
+static void dev_board_new(board_t *b, unsigned *seed)
+{
+    /* 反复填充，直到没有初始三连（最多 50 次，避免死循环） */
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        dev_fill_random(b, seed);
+        match_result_t m;
+        match_scan(b, &m);
+        if (m.cells.count == 0) return;
+    }
+}
+
+/* ============================================================
+   状态迁移：所有跳转都走这里，非法迁移立刻暴露
+   ============================================================ */
+static void go(game_t *g, state_t to)
+{
+    assert(state_can_go(g->state, to) && "非法状态迁移");
+    if (!state_can_go(g->state, to)) {
+        log_append(&g->log, EV_SYSTEM, "非法状态迁移，已忽略", 0);
+        return;
+    }
+    g->state = to;
+}
+
+static void set_msg(turn_result_t *out, const char *s)
+{
+    snprintf(out->message, sizeof out->message, "%s", s);
+}
+
+/* ============================================================
+   计分：基础分由 B 给，C 只负责乘级联倍率
+   ============================================================ */
+int score_for_round(const round_t *rd, int cascade_no)
+{
+    int mult = cascade_no < 1 ? 1 : cascade_no;
+    if (mult > CASCADE_MAX_MULT) mult = CASCADE_MAX_MULT;
+    return rd->score * mult;
+}
+
+/* ============================================================
+   新开一局
+   ============================================================ */
+void game_new_with_board(game_t *g, int level, unsigned seed, const board_t *init)
+{
+    memset(g, 0, sizeof *g);
+
+    if (level < 0 || level >= LEVEL_COUNT) level = 0;
+    const level_cfg_t *cfg = &LEVELS[level];
+
+    g->level        = level;
+    g->moves_left   = cfg->moves;
+    g->goal         = cfg->goal;
+    g->target_score = cfg->target_score;
+    g->target_gem   = cfg->gem;
+    g->target_count = cfg->count;
+    g->seed         = seed;
+    g->state        = ST_WAIT;
+
+    undo_init(&g->undo);
+    log_clear(&g->log);
+
+    if (init) {
+        g->b = *init;                 /* 测试用：指定棋盘 */
+    } else {
+        dev_board_new(&g->b, &g->seed);
+    }
+
+    log_append(&g->log, EV_SYSTEM, "新关卡开始", 0);
+}
+
+void game_new(game_t *g, int level, unsigned seed)
+{
+    game_new_with_board(g, level, seed, 0);
+}
+
+/* ============================================================
+   一回合：玩家点两个格子，这里走完全流程
+   ============================================================ */
+int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->status = STATUS_PLAYING;
+
+    /* ---- ① 前置检查：动画没播完 / 坐标非法 / 不相邻，一律不消耗步数 ---- */
+    if (g->state != ST_WAIT) {
+        set_msg(out, "动画播放中，请稍候");
+        return 0;
+    }
+    if (!board_in_bounds(a.r, a.c) || !board_in_bounds(b.r, b.c)) {
+        set_msg(out, "坐标越界");
+        log_append(&g->log, EV_INVALID, "坐标越界", 0);
+        return 0;
+    }
+    if (!board_adjacent(a, b)) {
+        set_msg(out, "只能交换相邻的两个宝石");
+        log_append(&g->log, EV_INVALID, "尝试交换不相邻的格子", 0);
+        return 0;
+    }
+
+    /* ---- ② 快照入栈 → 交换 → 扣步数 ---- */
+    undo_push(&g->undo, g);
+    go(g, ST_SWAP);
+    board_swap(&g->b, a, b);
+    g->moves_left--;
+
+    go(g, ST_VALIDATE);
+    go(g, ST_SCAN);
+
+    /* ---- ③ 试消：没匹配就换回去 ---- */
+    match_result_t probe;
+    match_scan(&g->b, &probe);
+    if (probe.cells.count == 0) {
+        board_swap(&g->b, a, b);
+        g->moves_left++;
+        undo_pop(&g->undo, g);        /* 栈也要退，否则撤销会多一步 */
+        go(g, ST_WAIT);
+        out->valid = 0;
+        set_msg(out, "这次交换没有形成消除");
+        log_append(&g->log, EV_INVALID, "无效交换，已恢复原状", 0);
+        return 0;
+    }
+
+    /* ---- ④ 级联：整体交给 B，C 只收每轮结果 ---- */
+    go(g, ST_CLEAR);
+    int n = match_resolve(&g->b, &g->seed, out->rounds, MAX_CASCADE);
+    out->valid = 1;
+    out->round_count = n;
+    out->max_cascade = n;
+
+    /* ---- ⑤ 计分 + 收集统计 ---- */
+    int gained = 0;
+    for (int i = 0; i < n; ++i) {
+        round_t *rd = &out->rounds[i];
+        int add = score_for_round(rd, rd->index);
+        gained += add;
+
+        if (g->goal == GOAL_COLLECT) {
+            for (int k = 0; k < rd->cleared.count; ++k) {
+                cell_t p = rd->cleared.cells[k];
+                if (rd->before.grid[p.r][p.c] == g->target_gem) g->collected++;
+            }
+        }
+
+        char buf[72];
+        snprintf(buf, sizeof buf, "第 %d 轮消除 %d 格，+%d 分",
+                 rd->index, rd->cleared.count, add);
+        log_append(&g->log, EV_CLEAR, buf, add);
+    }
+    g->score += gained;
+    out->score_gained = gained;
+
+    /* ---- ⑥ 状态收尾：下落 → 再扫 → 结算 ---- */
+    go(g, ST_FALL);
+    go(g, ST_RESCAN);
+    go(g, ST_SETTLE);
+
+    int cur = 0, need = 0;
+    controller_progress(g, &cur, &need);
+    int win  = (need > 0 && cur >= need);
+    int lose = (!win && g->moves_left <= 0);
+
+    if (win) {
+        out->status = STATUS_WIN;
+        go(g, ST_OVER);
+        set_msg(out, "过关！");
+        log_append(&g->log, EV_LEVEL, "过关", 0);
+    } else if (lose) {
+        out->status = STATUS_LOSE;
+        go(g, ST_OVER);
+        set_msg(out, "步数用尽，本局失败");
+        log_append(&g->log, EV_LEVEL, "步数用尽，本局失败", 0);
+    } else {
+        go(g, ST_WAIT);
+        set_msg(out, n > 1 ? "连锁！" : "消除成功");
+    }
+    return 1;
+}
+
+/* ============================================================
+   撤销：只能在等待输入时做，栈空则失败
+   ============================================================ */
+int controller_undo(game_t *g)
+{
+    if (g->state != ST_WAIT) return 0;
+    if (!undo_pop(&g->undo, g)) return 0;
+    log_append(&g->log, EV_UNDO, "撤销一步", 0);
+    return 1;
+}
+
+int controller_can_undo(const game_t *g)
+{
+    return g->state == ST_WAIT && g->undo.sp > 0;
+}
+
+/* ============================================================
+   提示：直接借 B 的 find_hint
+   ============================================================ */
+int controller_hint(const game_t *g, cell_t *a, cell_t *b)
+{
+    return match_find_hint(&g->b, a, b);
+}
+
+void controller_progress(const game_t *g, int *cur, int *need)
+{
+    if (g->goal == GOAL_SCORE) {
+        *cur = g->score;
+        *need = g->target_score;
+    } else {
+        *cur = g->collected;
+        *need = g->target_count;
+    }
+}
