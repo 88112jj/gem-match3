@@ -308,6 +308,61 @@ int main(void)
         CHECK(remove("test_save.txt") == 0, "测试存档已清理");
     }
 
+    printf("== 15. 彩虹按交换对象颜色消除 ==========\n");
+    {
+        board_t init;
+        game_t g;
+        cell_t rainbow = { -1, -1 };
+
+        quiet_board(&init);
+        init.grid[0][0] = GEM_R; init.grid[0][1] = GEM_R; init.grid[0][2] = GEM_G;
+        init.grid[0][3] = GEM_R; init.grid[0][4] = GEM_R; init.grid[0][5] = GEM_B;
+        init.grid[0][6] = GEM_Y; init.grid[0][7] = GEM_P;
+        init.grid[1][2] = GEM_R;
+        game_new_with_board(&g, 0, 24u, &init);
+        {
+            cell_t a = { 0, 2 }, other = { 1, 2 };
+            turn_result_t tr;
+            CHECK(controller_attempt_swap(&g, a, other, &tr) == 1, "五连交换生成彩虹");
+        }
+
+        for (int r = 0; r < BOARD_ROWS && rainbow.r < 0; ++r) {
+            for (int c = 0; c < BOARD_COLS; ++c) {
+                if (match_fx_kind((cell_t){ r, c }) == FX_RAINBOW) {
+                    rainbow = (cell_t){ r, c };
+                    break;
+                }
+            }
+        }
+        CHECK(rainbow.r >= 0, "五连后旁路表记录了彩虹");
+
+        if (rainbow.r >= 0) {
+            cellset_t out;
+            int expected_g = 1;       /* 彩虹自身也要消 */
+            int wrong_r = 0;
+
+            for (int r = 0; r < BOARD_ROWS; ++r)
+                for (int c = 0; c < BOARD_COLS; ++c)
+                    if (g.b.grid[r][c] == GEM_G) expected_g++;
+
+            int got_g = match_trigger_special(&g.b, rainbow, GEM_G, &out);
+            CHECK(got_g == expected_g, "彩虹只消传入的绿色 + 自身");
+            for (int i = 0; i < out.count; ++i)
+                if (g.b.grid[out.cells[i].r][out.cells[i].c] == GEM_R) wrong_r++;
+            CHECK(wrong_r == 0, "不会误消没有传入的红色");
+
+            {
+                cellset_t out2;
+                int expected_r = 1;
+                for (int r = 0; r < BOARD_ROWS; ++r)
+                    for (int c = 0; c < BOARD_COLS; ++c)
+                        if (g.b.grid[r][c] == GEM_R) expected_r++;
+                CHECK(match_trigger_special(&g.b, rainbow, GEM_R, &out2) == expected_r,
+                      "传入红色时只消红色 + 彩虹");
+            }
+        }
+    }
+
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
 }

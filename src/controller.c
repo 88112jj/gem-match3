@@ -155,8 +155,10 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         for (int k = 0; k < 2; ++k) {
             gem_t here = g->b.grid[spots[k].r][spots[k].c];
             if (here >= GEM_CROSS) {
+                cell_t other = spots[1 - k];
+                gem_t partner_color = g->b.grid[other.r][other.c];
                 cellset_t tmp;
-                if (match_trigger_special(&g->b, spots[k], &tmp) > 0) {
+                if (match_trigger_special(&g->b, spots[k], partner_color, &tmp) > 0) {
                     cellset_merge(&blast, &tmp);
                     triggered = 1;
                 }

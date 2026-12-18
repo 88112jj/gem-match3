@@ -420,35 +420,27 @@ int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
 
 /* ========== 核心 3：交换时的特效触发判定 ==========
  * C 在交换后对落点是特效的格子调用本函数：
- *   - 彩虹：返回“全场与被交换宝石同色”的格子集（含自身），C 负责清空；
+ *   - 彩虹：返回“全场与 partner_color 同色”的格子集（含自身），C 负责清空；
  *   - 直线 / 炸弹：返回 0，于是 C 走 match_scan 流程，
  *     特效只有在后续被消除时才通过 match_resolve 激活。
- * 彩虹的伙伴颜色从四邻中找一颗普通宝石取得（交换后它就在旁边）。 */
+ * partner_color 必须由 C 传入“交换的另一颗宝石颜色”；
+ * B 不再扫描四邻，避免把上/下邻居的颜色误当成玩家交换对象。 */
 
-int match_trigger_special(const board_t* b, cell_t pos, cellset_t* out)
+int match_trigger_special(const board_t* b, cell_t pos, gem_t partner_color, cellset_t* out)
 {
     out->count = 0;
     out->bits = 0;
+    if (b == 0 || out == 0) return 0;
     if (pos.r < 0 || pos.r >= BOARD_ROWS || pos.c < 0 || pos.c >= BOARD_COLS) return 0;
 
     sync_fx_table(b);
     if (s_fx[pos.r][pos.c].kind != FX_RAINBOW) return 0;   /* 只有彩虹靠交换激活 */
-
-    gem_t partner = GEM_EMPTY;
-    static const int dr[4] = { -1, 1, 0, 0 };
-    static const int dc[4] = {  0, 0,-1, 1 };
-    for (int i = 0; i < 4; ++i) {
-        int nr = pos.r + dr[i], nc = pos.c + dc[i];
-        if (nr < 0 || nr >= BOARD_ROWS || nc < 0 || nc >= BOARD_COLS) continue;
-        gem_t g = b->grid[nr][nc];
-        if (g > GEM_EMPTY && g < GEM_CROSS) { partner = g; break; }
-    }
-    if (partner == GEM_EMPTY) return 0;
+    if (partner_color <= GEM_EMPTY || partner_color >= GEM_CROSS) return 0;
 
     /* 全场同色 + 彩虹自身（自身要被消掉，避免残留在棋盘上） */
     for (int r = 0; r < BOARD_ROWS; ++r) {
         for (int c = 0; c < BOARD_COLS; ++c) {
-            if (b->grid[r][c] == partner)
+            if (b->grid[r][c] == partner_color)
                 cellset_add(out, (cell_t){ r, c });
         }
     }
