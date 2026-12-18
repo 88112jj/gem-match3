@@ -122,7 +122,9 @@ int board_refill(board_t *b, unsigned *seed)
         for (int c = 0; c < BOARD_COLS; ++c) {
             if (b->grid[r][c] == GEM_EMPTY) {
                 unsigned value = next_random(seed);
-                b->grid[r][c] = (gem_t)(value % (GEM_KIND_NUM - 1) + 1);
+                /* 只能补普通宝石：值域 1..GEM_NORMAL_COUNT（=5）。
+                   不能用 GEM_KIND_NUM-1：枚举加入特殊宝石后那是 8，会随机补出十字/横/竖。 */
+                b->grid[r][c] = (gem_t)(value % GEM_NORMAL_COUNT + 1);
                 ++count;
             }
         }
