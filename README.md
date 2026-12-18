@@ -1,57 +1,123 @@
-# gem-match3
+# 宝石消消乐 · 数据结构综合实训（专题 06）
+
+> 四人小组项目 ｜ C11 + Win32 GDI，**不使用 C++、STL 或任何第三方库** ｜ 2026-12
+
+当前版本：**v0.1（最小可玩版，2026-12-18）** —— `main` 上可直接编译、可运行、可测试。
+
+---
+
+## 一、跑起来（30 秒）
+
+**方式 A：直接运行**
+
+双击仓库根目录的 `game.exe`（若不存在，先按方式 B 编译一次）。
+
+**方式 B：从源码编译**（需要 Visual Studio 的 MSVC，`cl.exe` 在 PATH 或装了 VS 2022 Community）
+
+```bat
+build_game.bat
+```
+
+产物：`game.exe`。只依赖 Windows 自带的 `user32.lib`、`gdi32.lib`。
+
+**操作**
+
+| 按键 | 作用 |
+|---|---|
+| 鼠标左键 | 点两颗相邻的宝石交换 |
+| Z | 撤销一步（含随机种子回退，重走同一步结果一致） |
+| H | 提示一对可交换的坐标 |
+| R | 重开本关 |
+| 1 / 2 / 3 | 切换关卡（限步得分 / 收集红宝石 / 高难度得分） |
+
+**一局的规则**：交换必须形成横向或纵向连续 ≥3 的同类宝石；消除后上方下落、顶部补充；补充后再次形成匹配则继续级联；无效交换不扣步数。
+
+---
+
+## 二、跑测试
+
+```bat
+:: 回合 / 计分 / 撤销 / 日志（C 模块）—— 8 组 43 条断言
+build_controller.bat
+
+:: 棋盘（A 模块）—— 6 组（需要 gcc/g++ 或自行用 cl 编译 tests.c + src/board.c）
+gcc -std=c11 -Wall -Wextra -Isrc tests.c src/board.c -o a_tests.exe
+a_tests.exe
+```
+
+当前预期：`tests_controller` 输出 `>>> 全部通过（失败 0 项）`；`a_tests` 输出 `ALL TESTS PASSED`。
+
+---
+
+## 三、目录结构
+
+```text
+src/
+  gems.h        宝石枚举：0 空、1-5 普通宝石、6-8 特殊宝石、9 种类终点
+  board.h/.c    棋盘：边界 / 相邻 / 交换 / 按列下落 / 补充 / 复制        （A）
+  match.h/.c    匹配：扫描 / 位图去重 / 队列级联 / 提示 / 特殊宝石        （B）
+  graph.h/.c    图搜索：BFS 连通块、交叉判定                              （B）
+  state.h/.c    回合状态机：9 状态 + 迁移表                               （C）
+  controller.h/.c 回合编排 / 计分 / 关卡 / 提示包装                       （C）
+  undo.c        撤销栈：整盘快照（深度 10）+ 随机种子                     （C）
+  log.c         事件日志：顺序表 + 导出 txt                               （C）
+  main.c        程序入口（只调用 ui_run）                                  （集成）
+  ui_win32.c    Win32 界面：窗口、双缓冲绘制、点击、HUD、快捷键            （集成，替代 D 模块初版）
+data/levels.txt （待做：关卡外置）
+examples/board_demo.c   A 的独立演示（不参与正式构建）
+tools/tools_simulate.c  B 的批量模拟（不参与正式构建）
+tests.c                  A 的棋盘测试
+tests_controller.c       C 的回合测试
+build_game.bat / build_controller.bat   MSVC 构建脚本
+docs/C模块说明.md        给界面层的 turn_result_t 对接说明
+```
+
+---
+
+## 四、版本记录
+
+| 版本 | 日期 | 内容 |
+|---|---|---|
+| v0.1-a | 12-04 14:09 | A：`board_in_bounds / board_adjacent / board_swap` + 4096 组性质测试 |
+| v0.1-b | 12-04 15:26 | B：`match_scan / match_resolve / match_find_hint`，位图去重 + 环形队列级联 |
+| v0.2-a | 12-04 15:49 | A：`board_gravity / board_refill / board_clone` + `fall_t`（6 组测试） |
+| v0.1-c | 12-05 16:39 | C：状态机 / 回合编排 / 计分 / 撤销栈 / 日志 / 关卡（43 条断言） |
+| **v0.1** | **12-18** | **集成 A v0.2 + B + C，补 `GEM_CROSS/ROW/COL` 枚举与 `stdint.h`，新增最小可玩 Win32 界面；`main` 首次可编译、可运行、测试全过** |
+
+分支：`feat/board-v0.1`、`feat/board-v0.2`、`feat/match`、`feat/controller`、`integration-test`、`main`。
+PR：#1（B，`feat/match`）、#2（C，`feat/controller`）。
+
+---
+
+## 五、分工
+
+| 成员 | 模块 | 文件 |
+|---|---|---|
+| A（uuiinALS） | 棋盘与下落 | `src/gems.h`、`src/board.h/.c` |
+| B（summerxqy） | 消除与级联 | `src/match.h/.c`、`src/graph.h/.c` |
+| C（88112jj，组长） | 回合与计分 | `src/state.*`、`src/controller.*`、`src/undo.c`、`src/log.c` |
+| D（fys-030） | 界面与交互 | 初版由集成分支补位实现：`src/ui_win32.c`、`src/main.c` |
+
+---
+
+## 六、已知限制（v0.1）
+
+- 界面为最小可玩版：**暂无动画帧队列**（直接刷新），下一版（v0.2）补；
+- 随机开局目前由 `controller.c` 内的 `dev_board_new()` 占位，待 A 交付 `board_init_random` 后替换；
+- 特殊宝石（十字/横/纵）只能被生成、尚未触发（扩展项，排 v0.3）；
+- 无解检测未接入洗牌；存档/读档未做；
+- 关卡表写死在 `controller.c` 的 `LEVELS[]` 中。
+
+---
+
+## 附：棋盘模块（A）原始说明
 
 ## A模块第二版 v0.2
 
 在第一版基础上增加按列下落、移动记录、空位补充、棋盘复制，使用C11。
-尚未实现无初始三连的随机开局、消除、计分、洗牌、存读档或GUI。
+尚未实现无初始三连的随机开局、消除、计分、洗牌、存读档或GUI（团队集成层已另行补齐）。
 
-- `src/gems.h`：宝石编号，0为空格，1至5为宝石，6不是宝石。
-- `src/board.h`、`src/board.c`：棋盘类型及三个基础操作。
+- `src/gems.h`：宝石编号，0为空格，1至5为宝石；6-8 为特殊宝石（集成时补充）。
+- `src/board.h`、`src/board.c`：棋盘类型及基础操作。
 - `examples/board_demo.c`：固定棋盘的独立演示入口，不占用团队正式main。
 - `tests.c`：独立自动测试入口，不与演示入口一起编译。
-
-## 编译与运行
-
-在项目根目录使用GCC（Windows可使用MinGW-w64）：
-
-```sh
-gcc -std=c11 -Wall -Wextra -Wpedantic -g examples/board_demo.c src/board.c -o board_demo.exe
-gcc -std=c11 -Wall -Wextra -Wpedantic -g tests.c src/board.c -o board_tests.exe
-```
-
-PowerShell中运行：
-
-```powershell
-.\board_demo.exe
-.\board_tests.exe
-```
-
-演示先输入模式：1演示交换，再输入四个整数，如 `0 0 0 1`；2自动演示固定挖空棋盘的下落、补充和独立副本。坐标从0至7，分别为两个格子的行、列。
-演示仅允许相邻交换，不检查交换后是否形成消除；每次运行一组数据。
-自动测试成功时输出 `ALL TESTS PASSED`。
-
-## 接口约定
-
-- `board_in_bounds`：有效坐标返回1，否则0。
-- `board_adjacent`：有效坐标上下左右相邻返回1；同格、斜角和越界返回0。
-- `board_swap`：只交换内容，不判断相邻、匹配或计分。空指针或越界时不修改棋盘。
-- `board_t`采用枚举数组，不能假定大小是64字节，应使用 `sizeof(board_t)`。
-- 各模块共用头文件中的类型，链接 `board.c`，不要包含 `.c` 文件。
-
-## 本版验证
-
-使用上述警告选项编译，无警告。测试覆盖100个边界坐标、4096对合法坐标的相邻关系、4096组交换及交换两次恢复，以及空指针和非法坐标。另检查演示的合法交换、斜角、同格、越界和非数字输入。
-
-后续按实际开发进度增加随机开局等功能。
-
-## v0.2 新接口
-
-- `board_gravity(b, out, cap)`：成功返回实际移动数量；再次调用返回0。保持同列宝石顺序，顶部清空。out须提供至少cap条记录的空间，建议64条。空指针、负容量、容量不足或棋盘编号非法返回-1，棋盘及out不变。即使无移动也要求out非空。
-- `fall_t`：from/to分别为原坐标和目标坐标，col为列号，不是颜色。记录按列递增、列内从下往上，只包含实际移动。该含义需与B、D对接，不能把col当颜色。
-- `board_refill(b, seed)`：仅填空格，返回填入数量。非法参数/棋盘返回-1，不修改棋盘或种子。按行扫描，只在填充时推进种子；完整棋盘返回0且种子不变。seed不得与棋盘内存重叠。
-- 补充允许产生三连，不能代替后续的开局初始化。种子由调用方持有。当前生成器在32位unsigned的Windows目标平台可复现，不是安全随机数，也不承诺五种宝石严格等概率。
-- `board_clone(src, dst)`：结构体整体复制，自身复制安全，空指针直接返回。不能替代C模块对分数、步数、种子等完整状态的撤销。
-
-新增测试：8列×256种空位组合，检查稳定下落、记录和第二次下落为0；另检查容量不足不修改、复制独立、相同种子的补充可复现、原有宝石不变、满盘不推进种子、非法输入及八列同时下落。第一版测试全部保留。
-
-下落时间O(行数×列数)，本实现为失败不修改保留了临时棋盘和移动记录，辅助空间O(行数×列数)。补充和复制同为O(行数×列数)时间；棋盘固定8×8时规模恒定。
