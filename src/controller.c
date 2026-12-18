@@ -326,3 +326,82 @@ void controller_progress(const game_t *g, int *cur, int *need)
         *need = g->target_count;
     }
 }
+
+/* ============================================================
+   存档 / 读档：演示用轻量文本格式，不保存撤销栈与日志
+   ============================================================ */
+int controller_save(const game_t *g, const char *path)
+{
+    if (!g || !path) return 0;
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+
+    fprintf(f, "GEM3 1\n");
+    fprintf(f, "%d %d %d %d %d %d %d %d %u\n",
+            g->level, g->moves_left, g->score, (int)g->goal,
+            g->target_score, (int)g->target_gem, g->target_count,
+            g->collected, g->seed);
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            fprintf(f, "%d%c", (int)g->b.grid[r][c],
+                    (c + 1 == BOARD_COLS) ? '\n' : ' ');
+        }
+    }
+    fclose(f);
+    return 1;
+}
+
+int controller_load(game_t *g, const char *path)
+{
+    char tag[8];
+    unsigned ver = 0;
+    FILE *f;
+    game_t tmp;
+
+    if (!g || !path) return 0;
+    f = fopen(path, "r");
+    if (!f) return 0;
+
+    if (fscanf(f, "%7s %u", tag, &ver) != 2 || strcmp(tag, "GEM3") != 0 || ver != 1)
+        goto load_fail;
+
+    memset(&tmp, 0, sizeof tmp);
+    {
+        int goal = 0, target_gem = 0;
+        if (fscanf(f, "%d %d %d %d %d %d %d %d %u",
+                   &tmp.level, &tmp.moves_left, &tmp.score, &goal,
+                   &tmp.target_score, &target_gem, &tmp.target_count,
+                   &tmp.collected, &tmp.seed) != 9)
+            goto load_fail;
+        if (goal != GOAL_SCORE && goal != GOAL_COLLECT) goto load_fail;
+        if (target_gem < 0 || target_gem >= GEM_KIND_NUM) goto load_fail;
+        tmp.goal = (goal_kind_t)goal;
+        tmp.target_gem = (gem_t)target_gem;
+    }
+    if (tmp.level < 0 || tmp.level >= LEVEL_COUNT) goto load_fail;
+
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            int v;
+            if (fscanf(f, "%d", &v) != 1 || v < 0 || v >= GEM_KIND_NUM) goto load_fail;
+            tmp.b.grid[r][c] = (gem_t)v;
+        }
+    }
+    fclose(f);
+
+    tmp.state = ST_WAIT;
+    undo_init(&tmp.undo);
+    log_clear(&tmp.log);
+    match_reset();
+    *g = tmp;
+    log_append(&g->log, EV_SYSTEM, "读档成功", 0);
+    {
+        match_result_t sync;
+        match_scan(&g->b, &sync);   /* 让 B 的特效旁路表与读回的棋盘对齐 */
+    }
+    return 1;
+
+load_fail:
+    fclose(f);
+    return 0;
+}

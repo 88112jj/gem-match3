@@ -289,6 +289,25 @@ int main(void)
               "四连生成特殊宝石，并在本轮结束后留在棋盘");
     }
 
+    printf("== 14. 存档 / 读档 ======================\n");
+    {
+        board_t init; quiet_board(&init);
+        game_t g, loaded;
+        game_new_with_board(&g, 1, 99u, &init);
+        g.score = 123;
+        g.moves_left = 7;
+
+        CHECK(controller_save(&g, "test_save.txt"), "进度写入成功");
+        game_new(&loaded, 0, 1u);
+        CHECK(controller_load(&loaded, "test_save.txt"), "进度读取成功");
+        CHECK(same_board(&g.b, &loaded.b), "读回棋盘逐格一致");
+        CHECK(g.score == loaded.score && g.moves_left == loaded.moves_left,
+              "分数与剩余步数一致");
+        CHECK(g.seed == loaded.seed && g.goal == loaded.goal && g.level == loaded.level,
+              "种子、目标与关卡一致");
+        CHECK(remove("test_save.txt") == 0, "测试存档已清理");
+    }
+
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
 }

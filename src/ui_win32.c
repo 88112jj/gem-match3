@@ -275,6 +275,41 @@ static void draw_frame(HDC hdc, int r, int c, COLORREF color, int width, int ins
     DeleteObject(pen);
 }
 
+static void draw_clear_effects(HDC hdc, const round_t *rd, int pct)
+{
+    static const int OFF[6][2] = {
+        { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, -1 }
+    };
+    HBRUSH gold = CreateSolidBrush(RGB(255, 205, 60));
+    HGDIOBJ oldBrush = SelectObject(hdc, gold);
+    HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+
+    for (int i = 0; i < rd->cleared.count && i < MAX_CELLS; ++i) {
+        cell_t p = rd->cleared.cells[i];
+        int x, y, cx, cy, spread = 6 + pct * 22 / 100;
+        cell_to_xy(p.r, p.c, &x, &y);
+        cx = x + CELL / 2;
+        cy = y + CELL / 2;
+        for (int k = 0; k < 6; ++k) {
+            int dx = cx + OFF[k][0] * spread;
+            int dy = cy + OFF[k][1] * spread - pct * 8 / 100;
+            Ellipse(hdc, dx - 3, dy - 3, dx + 3, dy + 3);
+        }
+    }
+
+    SelectObject(hdc, oldPen);
+    SelectObject(hdc, oldBrush);
+    DeleteObject(gold);
+
+    {
+        wchar_t buf[32];
+        swprintf(buf, 32, L"+%d", score_for_round(rd, rd->index));
+        draw_text(hdc, buf, BOARD_X, BOARD_Y + 140 - pct * 70,
+                  CELL * BOARD_COLS, 60, g_fBig, RGB(255, 196, 0),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
 static void draw_current_board(HDC hdc)
 {
     int skip[BOARD_ROWS][BOARD_COLS];
@@ -298,7 +333,9 @@ static void draw_current_board(HDC hdc)
                     lerp_int(bx, ax, e), lerp_int(by, ay, e), 0, 0);
     } else if (g_anim.kind == ANIM_CLEAR) {
         round_t *rd = &g_anim.tr.rounds[g_anim.round];
-        draw_board(hdc, &rd->before, NULL, &rd->cleared, phase_percent(CLEAR_MS));
+        int p = phase_percent(CLEAR_MS);
+        draw_board(hdc, &rd->before, NULL, &rd->cleared, p);
+        draw_clear_effects(hdc, rd, p);
     } else if (g_anim.kind == ANIM_FALL) {
         round_t *rd = &g_anim.tr.rounds[g_anim.round];
         int p = phase_percent(FALL_MS);
@@ -421,7 +458,9 @@ static void paint(HDC hdc)
     draw_text(hdc, L"Z：撤销一步　　H：提示", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
     py += 24;
     draw_text(hdc, L"R：重开本关　1/2/3：选关", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
-    py += 34;
+    py += 24;
+    draw_text(hdc, L"S：保存进度　L：读取进度", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
+    py += 30;
     draw_text(hdc, L"特效宝石：保留底色 + 金色萤光", px, py, pw, 22, g_fSmall, RGB(150, 115, 20), DT_LEFT);
 
     draw_text(hdc, L"v0.5", BOARD_X, WIN_H - 26, 120, 20, g_fSmall, RGB(150, 160, 170), DT_LEFT | DT_VCENTER);
@@ -557,6 +596,9 @@ static void on_click(int x, int y)
             else if (tr.round_count > 1) { swprintf(buf, 160, L"连锁 ×%d！本回合 +%d 分", tr.round_count, tr.score_gained); set_msg(buf); }
             else { swprintf(buf, 160, L"消除成功，+%d 分", tr.score_gained); set_msg(buf); }
         }
+        if (tr.status == STATUS_WIN) MessageBeep(MB_ICONASTERISK);
+        else if (tr.status == STATUS_LOSE) MessageBeep(MB_ICONHAND);
+        else if (tr.score_gained > 0) MessageBeep(MB_OK);
         anim_begin(a, b, &before, &tr);
     }
 }
@@ -594,6 +636,18 @@ static void on_key(WPARAM key)
         g_sel_r = g_sel_c = -1;
         g_hint_a.r = g_hint_b.r = -1;
         set_msg(L"新关卡开始");
+    } else if (key == 'S') {
+        if (controller_save(&g, "gem_save.txt")) set_msg(L"进度已保存到 gem_save.txt");
+        else set_msg(L"保存失败");
+    } else if (key == 'L') {
+        if (controller_load(&g, "gem_save.txt")) {
+            anim_stop();
+            g_sel_r = g_sel_c = -1;
+            g_hint_a.r = g_hint_b.r = -1;
+            set_msg(L"已从 gem_save.txt 读取进度");
+        } else {
+            set_msg(L"读取失败，未找到有效存档");
+        }
     }
 }
 
