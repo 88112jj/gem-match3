@@ -51,7 +51,7 @@ static int swap_demo(void)
 int main(void)
 {
     int mode;
-    puts("v0.3: enter 1 for swap, 2 for gravity/refill/clone, 3 for random start:");
+    puts("v0.4: enter 1 for swap, 2 for gravity/refill/clone, 3 for random start, 4 for shuffle:");
     if (scanf("%d",&mode)!=1) return 1;
     if (mode==1) return swap_demo();
     if (mode == 3) {
@@ -78,6 +78,20 @@ int main(void)
         board_init_random(&start, &state);
         printf("START seed=%u\n", initial);
         print_board(&start);
+        return 0;
+    }
+    if (mode == 4) {
+        board_t dead;
+        unsigned seed = 42;
+        /* 每行错开一种颜色，任何相邻交换都无法凑成三连。 */
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                dead.grid[r][c] = (gem_t)((r+c) % GEM_NORMAL_COUNT + 1);
+        printf("BEFORE has_move=%d\n", board_has_move(&dead));
+        print_board(&dead);
+        board_shuffle(&dead, &seed);
+        printf("AFTER has_move=%d\n", board_has_move(&dead));
+        print_board(&dead);
         return 0;
     }
     if (mode!=2) { puts("INVALID MODE"); return 1; }

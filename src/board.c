@@ -167,3 +167,91 @@ int board_refill(board_t *b, unsigned *seed)
     }
     return count;
 }
+
+/* 检查一个位置参与的三连。dr、dc 是每走一格的行、列变化量。
+   横向传 (0,1)，纵向传 (1,0)。从中心向两边各看至多两格。 */
+static int line_three(const board_t *b, cell_t p, int dr, int dc)
+{
+    gem_t x = b->grid[p.r][p.c];
+    int count = 1;  /* 先算上中心格 */
+    for (int side = -1; side <= 1; side += 2) {
+        for (int step = 1; step <= 2; ++step) {
+            int r = p.r + side * step * dr;
+            int c = p.c + side * step * dc;
+            if (!board_in_bounds(r, c) || b->grid[r][c] != x) break;
+            ++count;
+        }
+    }
+    return count >= 3;
+}
+
+static int in_triple(const board_t *b, cell_t p)
+{
+    return line_three(b, p, 0, 1) || line_three(b, p, 1, 0);
+}
+
+/* 拿副本试走。只有两个格子变了，新三连必定经过其中之一。 */
+static int try_pair(board_t *copy, cell_t a, cell_t b)
+{
+    if (copy->grid[a.r][a.c] == copy->grid[b.r][b.c]) return 0;
+    board_swap(copy, a, b);
+    int ok = in_triple(copy, a) || in_triple(copy, b);
+    board_swap(copy, a, b);  /* 复原，下一对仍从原局面开始试 */
+    return ok;
+}
+
+/* 正在下落、有空格或还有三连时，先让回合模块处理完。 */
+static int ready(const board_t *b)
+{
+    if (!board_values_valid(b)) return 0;
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            if (b->grid[r][c] == GEM_EMPTY || in_triple(b, (cell_t){r,c}))
+                return 0;
+    return 1;
+}
+
+int board_has_move(const board_t *b)
+{
+    if (!ready(b)) return 0;
+    board_t copy = *b; /* 整个结构体复制一次，原盘只读 */
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            /* 与控制器规则一致，特殊宝石和邻居交换即可触发。 */
+            if (b->grid[r][c] >= GEM_CROSS) return 1;
+            cell_t here = {r,c};
+            /* 左右交换是同一对，上下也一样，只试右、下就不会重复。 */
+            if (c+1 < BOARD_COLS && try_pair(&copy, here, (cell_t){r,c+1})) return 1;
+            if (r+1 < BOARD_ROWS && try_pair(&copy, here, (cell_t){r+1,c})) return 1;
+        }
+    }
+    return 0;
+}
+
+void board_shuffle(board_t *b, unsigned *seed)
+{
+    if (!seed || !ready(b) || board_has_move(b)) return;
+
+    /* 每次随机交换两格。保留没有三连的变化，直到出现可行交换。
+       直接交换原有宝石，不会改变各种颜色的数量。 */
+    for (int i = 0; i < 256; ++i) {
+        int a = (next_random(seed) >> 16) % (BOARD_ROWS * BOARD_COLS);
+        int z = (next_random(seed) >> 16) % (BOARD_ROWS * BOARD_COLS);
+        /* 编号除以列数得到行号，余数就是列号，例如 19 对应 (2,3)。 */
+        cell_t p = {a / BOARD_COLS, a % BOARD_COLS};
+        cell_t q = {z / BOARD_COLS, z % BOARD_COLS};
+        board_swap(b, p, q);
+        if (in_triple(b, p) || in_triple(b, q)) {
+            board_swap(b, p, q);
+        } else if (board_has_move(b)) {
+            return;
+        }
+    }
+    /* 防止一直随机重试。极端情况下重建棋盘，颜色数量可能变化。
+       首行 R G R，下一行中间 R，上下交换中间两颗即可得到 R R R。 */
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            b->grid[r][c] = (gem_t)((r+c) % GEM_NORMAL_COUNT + 1);
+    b->grid[0][2] = GEM_R;
+    b->grid[1][1] = GEM_R;
+}

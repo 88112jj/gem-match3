@@ -119,6 +119,45 @@ static void test_v03(void)
     puts("PASS: 1000 starts, valid gems, no triples, repeatable seeds, null checks");
 }
 
+static void test_v04(void)
+{
+    board_t dead;
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            dead.grid[r][c] = (gem_t)((r+c) % GEM_NORMAL_COUNT + 1);
+    board_t before = dead;
+    assert(!board_has_move(&dead) && same_board(&dead, &before));
+    for (unsigned i = 0; i < 1000; ++i) {
+        board_t b = dead;
+        unsigned seed = i;
+        board_shuffle(&b, &seed);
+        assert(board_has_move(&b));
+        /* 再洗一次，有解时应保持棋盘和种子不变。 */
+        board_t saved = b;
+        unsigned state = seed;
+        board_shuffle(&b, &seed);
+        assert(same_board(&saved, &b) && state == seed);
+    }
+    /* 验证兜底布局，并实际交换首行中间那一颗。 */
+    board_t sample = dead;
+    sample.grid[0][2] = GEM_R;
+    sample.grid[1][1] = GEM_R;
+    assert(board_has_move(&sample));
+    board_swap(&sample, (cell_t){0,1}, (cell_t){1,1});
+    assert(sample.grid[0][0] == GEM_R && sample.grid[0][1] == GEM_R &&
+           sample.grid[0][2] == GEM_R);
+    unsigned seed = 7;
+    board_shuffle(0, &seed);
+    board_shuffle(&dead, 0);
+    assert(!board_has_move(0) && same_board(&dead, &before));
+    dead.grid[7][7] = GEM_ROW;
+    assert(board_has_move(&dead));
+    dead.grid[7][7] = GEM_EMPTY;
+    board_shuffle(&dead, &seed);
+    assert(!board_has_move(&dead) && seed == 7 && dead.grid[7][7] == GEM_EMPTY);
+    puts("PASS: dead board, 1000 reshuffles, special gem and invalid inputs");
+}
+
 int main(void)
 {
     /* 对边界附近的所有坐标进行检查。 */
@@ -163,6 +202,7 @@ int main(void)
     puts("PASS: invalid coordinates and null pointer");
     test_v02();
     test_v03();
+    test_v04();
     puts("ALL TESTS PASSED");
     return 0;
 }

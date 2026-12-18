@@ -39,4 +39,8 @@ int board_refill(board_t *b, unsigned *seed);
 
 /* 复制完整棋盘；空指针直接返回，自身复制允许。 */
 void board_clone(const board_t *src, board_t *dst);
+/* 只在连消结束、棋盘填满后调用。可走返回1，无解或参数非法返回0。 */
+int board_has_move(const board_t *b);
+/* 只处理满盘死局。优先保留各色数量，重排多次仍失败则重建可走棋盘。 */
+void board_shuffle(board_t *b, unsigned *seed);
 #endif
