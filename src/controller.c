@@ -25,31 +25,6 @@ static const level_cfg_t LEVELS[] = {
 #define LEVEL_COUNT ((int)(sizeof LEVELS / sizeof LEVELS[0]))
 
 /* ============================================================
-   临时占位：随机开局
-   TODO(A): A 交付 board_init_random 后，删除下面两个函数，改调 board_init_random。
-   ============================================================ */
-static void dev_fill_random(board_t *b, unsigned *seed)
-{
-    for (int r = 0; r < BOARD_ROWS; ++r) {
-        for (int c = 0; c < BOARD_COLS; ++c) {
-            *seed = *seed * 1103515245u + 12345u;
-            b->grid[r][c] = (gem_t)((*seed >> 16) % 5 + 1);
-        }
-    }
-}
-
-static void dev_board_new(board_t *b, unsigned *seed)
-{
-    /* 反复填充，直到没有初始三连（最多 50 次，避免死循环） */
-    for (int attempt = 0; attempt < 50; ++attempt) {
-        dev_fill_random(b, seed);
-        match_result_t m;
-        match_scan(b, &m);
-        if (m.cells.count == 0) return;
-    }
-}
-
-/* ============================================================
    状态迁移：所有跳转都走这里，非法迁移立刻暴露
    ============================================================ */
 static void go(game_t *g, state_t to)
@@ -116,7 +91,11 @@ void game_new_with_board(game_t *g, int level, unsigned seed, const board_t *ini
     if (init) {
         g->b = *init;                 /* 测试用：指定棋盘 */
     } else {
-        dev_board_new(&g->b, &g->seed);
+        /* A 的开局：满盘、无三连、只用 1..5 普通宝石 */
+        board_init_random(&g->b, &g->seed);
+        if (!board_has_move(&g->b)) { /* 极小概率开局无解 → 用 A 的洗牌 */
+            board_shuffle(&g->b, &g->seed);
+        }
     }
 
     log_append(&g->log, EV_SYSTEM, "新关卡开始", 0);
@@ -275,6 +254,13 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
     } else {
         go(g, ST_WAIT);
         set_msg(out, n > 1 ? "连锁！" : "消除成功");
+
+        /* A 提供：无可行交换时自动重排（保留各色数量；多次失败则重建可走棋盘） */
+        if (!board_has_move(&g->b)) {
+            board_shuffle(&g->b, &g->seed);
+            set_msg(out, "无可行步，已自动重排棋盘");
+            log_append(&g->log, EV_SYSTEM, "无可行步，已自动重排棋盘", 0);
+        }
     }
     return 1;
 }
@@ -296,10 +282,19 @@ int controller_can_undo(const game_t *g)
 }
 
 /* ============================================================
-   提示：直接借 B 的 find_hint
+   提示：优先提示特殊宝石的触发交换，其次借 B 的 find_hint
    ============================================================ */
 int controller_hint(const game_t *g, cell_t *a, cell_t *b)
 {
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            if ((int)g->b.grid[r][c] >= (int)GEM_CROSS) {
+                *a = (cell_t){ r, c };
+                *b = (c + 1 < BOARD_COLS) ? (cell_t){ r, c + 1 } : (cell_t){ r, c - 1 };
+                return 1;
+            }
+        }
+    }
     return match_find_hint(&g->b, a, b);
 }
 
