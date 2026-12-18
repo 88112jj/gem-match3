@@ -84,6 +84,7 @@ docs/C模块说明.md        给界面层的 turn_result_t 对接说明
 | v0.1-c | 12-05 16:39 | C：状态机 / 回合编排 / 计分 / 撤销栈 / 日志 / 关卡（43 条断言） |
 | **v0.1** | **12-18** | **集成 A v0.2 + B + C，补 `GEM_CROSS/ROW/COL` 枚举与 `stdint.h`，新增最小可玩 Win32 界面；`main` 首次可编译、可运行、测试全过** |
 | **v0.2** | **12-18** | **修复：初版界面出现不会触发的“横/竖/十”宝石（界面层尚未接入触发）→ `match.c` 增加 `MATCH_ENABLE_SPECIAL` 开关并默认关闭，5 连按普通消除处理** |
+| **v0.2.1** | **12-18** | **界面窗口标题与右下角显示版本号 v0.2.1，便于确认运行的是修复后的构建** |
 
 分支：`feat/board-v0.1`、`feat/board-v0.2`、`feat/match`、`feat/controller`、`integration-test`、`main`。
 PR：#1（B，`feat/match`）、#2（C，`feat/controller`）。

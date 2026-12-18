@@ -185,6 +185,8 @@ static void paint(HDC hdc)
     py += 34;
     draw_text(hdc, L"无解判负：步数用完仍未达标", px, py, pw, 22, g_fSmall, RGB(130, 140, 150), DT_LEFT);
 
+    draw_text(hdc, L"v0.2.1", BOARD_X, WIN_H - 26, 120, 20, g_fSmall, RGB(150, 160, 170), DT_LEFT | DT_VCENTER);
+
     /* ---- 结束遮罩 ---- */
     if (g.state == ST_OVER) {
         RECT all = { BOARD_X - 8, BOARD_Y - 8, BOARD_X + CELL * BOARD_COLS + 8, BOARD_Y + CELL * BOARD_ROWS + 8 };
@@ -314,7 +316,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 · 数据结构综合实训",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v0.2.1 · 数据结构综合实训",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
