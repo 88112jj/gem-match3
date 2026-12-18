@@ -1,4 +1,5 @@
 #include "board.h"
+#include "match.h" /* 彩虹和炸弹共用编号，真实类型在 B 的特效表 */
 
 /* &&表示“并且”，四个条件必须同时满足。
    C的比较表达式结果是真时1、假时0，因此可以直接return。 */
@@ -206,19 +207,45 @@ static int ready(const board_t *b)
     if (!board_values_valid(b)) return 0;
     for (int r = 0; r < BOARD_ROWS; ++r)
         for (int c = 0; c < BOARD_COLS; ++c)
-            if (b->grid[r][c] == GEM_EMPTY || in_triple(b, (cell_t){r,c}))
+            if (b->grid[r][c] == GEM_EMPTY ||
+                (b->grid[r][c] < GEM_CROSS && in_triple(b, (cell_t){r,c})))
                 return 0;
     return 1;
+}
+
+/* 特效作为通配符的匹配规则由 B 维护。这里只读真实类型，
+   不触发消除，也不把普通炸弹误当作可以交换激活的彩虹。 */
+static int special_move(const board_t *b)
+{
+    cell_t a, z;
+    match_result_t result;
+    match_scan(b, &result);
+    if (result.cells.count) return 0; /* 还有待处理的消除 */
+    if (match_find_hint(b, &a, &z)) return 1;
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            if (b->grid[r][c] != GEM_CROSS ||
+                match_fx_kind((cell_t){r,c}) != FX_RAINBOW) continue;
+            /* 彩虹只有与普通邻居交换才算这里的有效提示。 */
+            if ((r > 0 && b->grid[r-1][c] < GEM_CROSS) ||
+                (c > 0 && b->grid[r][c-1] < GEM_CROSS) ||
+                (r+1 < BOARD_ROWS && b->grid[r+1][c] < GEM_CROSS) ||
+                (c+1 < BOARD_COLS && b->grid[r][c+1] < GEM_CROSS)) return 1;
+        }
+    }
+    return 0;
 }
 
 int board_has_move(const board_t *b)
 {
     if (!ready(b)) return 0;
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            if (b->grid[r][c] >= GEM_CROSS) return special_move(b);
+
     board_t copy = *b; /* 整个结构体复制一次，原盘只读 */
     for (int r = 0; r < BOARD_ROWS; ++r) {
         for (int c = 0; c < BOARD_COLS; ++c) {
-            /* 与控制器规则一致，特殊宝石和邻居交换即可触发。 */
-            if (b->grid[r][c] >= GEM_CROSS) return 1;
             cell_t here = {r,c};
             /* 左右交换是同一对，上下也一样，只试右、下就不会重复。 */
             if (c+1 < BOARD_COLS && try_pair(&copy, here, (cell_t){r,c+1})) return 1;
@@ -232,6 +259,10 @@ void board_shuffle(board_t *b, unsigned *seed)
 {
     if (!seed || !ready(b) || board_has_move(b)) return;
 
+    match_result_t scan;
+    match_scan(b, &scan);
+    if (scan.cells.count) return; /* 包括通配符形成的待消除段 */
+
     /* 每次随机交换两格。保留没有三连的变化，直到出现可行交换。
        直接交换原有宝石，不会改变各种颜色的数量。 */
     for (int i = 0; i < 256; ++i) {
@@ -240,8 +271,12 @@ void board_shuffle(board_t *b, unsigned *seed)
         /* 编号除以列数得到行号，余数就是列号，例如 19 对应 (2,3)。 */
         cell_t p = {a / BOARD_COLS, a % BOARD_COLS};
         cell_t q = {z / BOARD_COLS, z % BOARD_COLS};
+        /* 特效表按坐标记录，重排时固定特效位置，只换普通宝石。 */
+        if (b->grid[p.r][p.c] >= GEM_CROSS || b->grid[q.r][q.c] >= GEM_CROSS)
+            continue;
         board_swap(b, p, q);
-        if (in_triple(b, p) || in_triple(b, q)) {
+        match_scan(b, &scan);
+        if (scan.cells.count) {
             board_swap(b, p, q);
         } else if (board_has_move(b)) {
             return;

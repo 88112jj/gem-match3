@@ -155,10 +155,10 @@ int main(void)
 
     printf("== 9. controller_result：收集类关卡 ========\n");
     {
-        game_t g; game_new(&g, 1, 123u);
+        game_t g; game_new(&g, 2, 123u);            /* 10 关表里第 3 关是收集类 */
         level_result_t r;
         controller_result(&g, &r);
-        CHECK(r.level == 1 && r.moves_total == 25, "第 2 关：总步数 25");
+        CHECK(r.level == 2 && r.moves_total == 20, "第 3 关（收集）：总步数 20");
         CHECK(r.win == 0, "初始未达标");
         g.collected = g.target_count;               /* 收集满 */
         controller_result(&g, &r);

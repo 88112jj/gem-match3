@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include "src/board.h"
+#include "src/match.h"
 
 /* 逐格比较棋盘的逻辑内容，不依赖结构体可能存在的填充字节。 */
 static int same_board(const board_t *a, const board_t *b)
@@ -150,12 +151,58 @@ static void test_v04(void)
     board_shuffle(0, &seed);
     board_shuffle(&dead, 0);
     assert(!board_has_move(0) && same_board(&dead, &before));
+    /* 同一张错色死局，下标 (1,1) 放直线或炸弹都不能直接触发。
+       右下角的直线则存在通配符三连走法，不能一律判为无解。 */
+    for (int kind = GEM_CROSS; kind <= GEM_COL; ++kind) {
+        board_t fx = dead;
+        fx.grid[1][1] = (gem_t)kind;
+        match_reset(); /* 此处的 GEM_CROSS 没有彩虹信息，按炸弹处理 */
+        cell_t a, z;
+        assert(!match_find_hint(&fx, &a, &z));
+        assert(!board_has_move(&fx));
+        unsigned state = 42;
+        board_shuffle(&fx, &state);
+        match_result_t result;
+        match_scan(&fx, &result);
+        assert(result.cells.count == 0 && match_find_hint(&fx, &a, &z));
+        assert(board_has_move(&fx) && fx.grid[1][1] == (gem_t)kind);
+    }
     dead.grid[7][7] = GEM_ROW;
     assert(board_has_move(&dead));
     dead.grid[7][7] = GEM_EMPTY;
     board_shuffle(&dead, &seed);
     assert(!board_has_move(&dead) && seed == 7 && dead.grid[7][7] == GEM_EMPTY);
     puts("PASS: dead board, 1000 reshuffles, special gem and invalid inputs");
+}
+
+/* 同一个编号 6，真实类型不同，判定结果也不同。 */
+static void test_rainbow_move(void)
+{
+    board_t dead;
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            dead.grid[r][c] = (gem_t)((r+c) % GEM_NORMAL_COUNT + 1);
+    board_t start = dead;
+    /* 用 B 的真实五连生成彩虹，只结算第一轮，再把特效移到测试位置。 */
+    match_reset();
+    for (int c = 0; c < 5; ++c) start.grid[0][c] = GEM_R;
+    start.grid[0][5] = GEM_B;
+    round_t one;
+    unsigned seed = 42;
+    assert(match_resolve(&start, &seed, &one, 1) == 1);
+    assert(match_fx_kind((cell_t){0,2}) == FX_RAINBOW);
+    dead.grid[1][1] = start.grid[0][2];
+    match_sync(&dead);
+    assert(match_fx_kind((cell_t){1,1}) == FX_RAINBOW);
+    cell_t a, z;
+    assert(!match_find_hint(&dead, &a, &z)); /* 普通交换找不到三连 */
+    assert(board_has_move(&dead));           /* 彩虹仍能与邻居交换 */
+    board_t before = dead;
+    unsigned state = seed;
+    board_shuffle(&dead, &seed);
+    assert(same_board(&dead, &before) && seed == state);
+    match_reset();
+    puts("PASS: rainbow prevents an unnecessary shuffle");
 }
 
 int main(void)
@@ -203,6 +250,7 @@ int main(void)
     test_v02();
     test_v03();
     test_v04();
+    test_rainbow_move();
     puts("ALL TESTS PASSED");
     return 0;
 }

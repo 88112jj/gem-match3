@@ -15,12 +15,26 @@ typedef struct {
 } level_cfg_t;
 
 static const level_cfg_t LEVELS[] = {
-    /* 第 1 关：限步得分 */
-    { GOAL_SCORE,   20,  800, GEM_EMPTY,  0 },
-    /* 第 2 关：收集红宝石 */
-    { GOAL_COLLECT, 25,    0, GEM_R,     18 },
-    /* 第 3 关：高难度得分 */
-    { GOAL_SCORE,   30, 2000, GEM_EMPTY,  0 },
+    /* 第 1 关 入门：较低目标分 */
+    { GOAL_SCORE, 20, 500, GEM_EMPTY, 0 },
+    /* 第 2 关 得分 */
+    { GOAL_SCORE, 20, 800, GEM_EMPTY, 0 },
+    /* 第 3 关 收集红色 */
+    { GOAL_COLLECT, 20, 0, GEM_R, 14 },
+    /* 第 4 关 得分 */
+    { GOAL_SCORE, 22, 1300, GEM_EMPTY, 0 },
+    /* 第 5 关 收集黄色 */
+    { GOAL_COLLECT, 22, 0, GEM_Y, 17 },
+    /* 第 6 关 得分 */
+    { GOAL_SCORE, 24, 1600, GEM_EMPTY, 0 },
+    /* 第 7 关 收集紫色 */
+    { GOAL_COLLECT, 24, 0, GEM_P, 22 },
+    /* 第 8 关 得分 */
+    { GOAL_SCORE, 26, 2000, GEM_EMPTY, 0 },
+    /* 第 9 关 收集绿色 */
+    { GOAL_COLLECT, 26, 0, GEM_G, 26 },
+    /* 第 10 关 终关 */
+    { GOAL_SCORE, 28, 2400, GEM_EMPTY, 0 },
 };
 #define LEVEL_COUNT ((int)(sizeof LEVELS / sizeof LEVELS[0]))
 
