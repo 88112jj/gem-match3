@@ -304,16 +304,32 @@ int controller_can_undo(const game_t *g)
    ============================================================ */
 int controller_hint(const game_t *g, cell_t *a, cell_t *b)
 {
+    /* v0.5 新机制：直线/炸弹要“被消除”才激活，只有彩虹靠交换激活。
+       B 的 match_find_hint 覆盖普通三连（含通配符），先问它。 */
+    if (match_find_hint(&g->b, a, b)) return 1;
+
+    /* 它看不到的只剩一种：彩虹 + 相邻普通宝石的交换触发 */
     for (int r = 0; r < BOARD_ROWS; ++r) {
         for (int c = 0; c < BOARD_COLS; ++c) {
-            if ((int)g->b.grid[r][c] >= (int)GEM_CROSS) {
-                *a = (cell_t){ r, c };
-                *b = (c + 1 < BOARD_COLS) ? (cell_t){ r, c + 1 } : (cell_t){ r, c - 1 };
-                return 1;
+            if ((int)g->b.grid[r][c] < (int)GEM_CROSS) continue;
+            cell_t p = { r, c };
+            cellset_t tmp;
+            if (match_trigger_special(&g->b, p, &tmp) <= 0) continue;  /* 不是可交换触发的彩虹 */
+            static const int dr[4] = { -1, 1, 0, 0 };
+            static const int dc[4] = { 0, 0, -1, 1 };
+            for (int k = 0; k < 4; ++k) {
+                int nr = r + dr[k], nc = c + dc[k];
+                if (nr < 0 || nr >= BOARD_ROWS || nc < 0 || nc >= BOARD_COLS) continue;
+                gem_t nb = g->b.grid[nr][nc];
+                if (nb > GEM_EMPTY && nb < GEM_CROSS) {
+                    *a = p;
+                    *b = (cell_t){ nr, nc };
+                    return 1;
+                }
             }
         }
     }
-    return match_find_hint(&g->b, a, b);
+    return 0;
 }
 
 void controller_progress(const game_t *g, int *cur, int *need)
