@@ -37,10 +37,10 @@ build_game.bat
 ## 二、跑测试
 
 ```bat
-:: 回合 / 计分 / 撤销 / 日志（C 模块）—— 8 组 43 条断言
+:: 回合 / 计分 / 撤销 / 日志（C 模块）—— 14 组 63 条断言
 build_controller.bat
 
-:: 棋盘（A 模块）—— 6 组（需要 gcc/g++ 或自行用 cl 编译 tests.c + src/board.c）
+:: 棋盘（A 模块）—— 8 组（需要 gcc/g++ 或自行用 cl 编译 tests.c + src/board.c）
 gcc -std=c11 -Wall -Wextra -Isrc tests.c src/board.c -o a_tests.exe
 a_tests.exe
 ```
@@ -85,6 +85,12 @@ docs/C模块说明.md        给界面层的 turn_result_t 对接说明
 | **v0.1** | **12-18** | **集成 A v0.2 + B + C，补 `GEM_CROSS/ROW/COL` 枚举与 `stdint.h`，新增最小可玩 Win32 界面；`main` 首次可编译、可运行、测试全过** |
 | **v0.2** | **12-18** | **修复：初版界面出现不会触发的“横/竖/十”宝石（界面层尚未接入触发）→ `match.c` 增加 `MATCH_ENABLE_SPECIAL` 开关并默认关闭，5 连按普通消除处理** |
 | **v0.2.1** | **12-18** | **界面窗口标题与右下角显示版本号 v0.2.1，便于确认运行的是修复后的构建** |
+| **v0.2.2** | **12-18** | **修复根因：`board_refill` 用 `GEM_KIND_NUM-1` 作随机范围，枚举扩到 9 后会把 6/7/8 随机补成“十字/横/竖”→ 改用 `GEM_NORMAL_COUNT`（=5）；模拟 287 步 0 个特殊宝石** |
+| **v0.3** | **12-18** | **特殊宝石启用：C 的 `attempt_swap` 接入 `match_trigger_special`（交换即触发，清除 → 下落 → 补充 → 继续级联）；`match.c` 开关改回 1** |
+| **v0.3.1** | **12-18** | **按需求降低特殊宝石生成门槛：横向/纵向 4 连及以上即生成「横/竖」；L/T 交叉仍生成「十」；新增四连用例 4 条** |
+| **v0.4** | **12-18** | **接入 A 的 board v0.4：开局改用 `board_init_random`；回合结束后 `board_has_move` 检测死局 → `board_shuffle` 自动重排；`controller_hint` 优先提示特殊宝石** |
+
+> `main` 最新提交 `16376d7` 在 v0.4 之后仅新增 `build_match.bat`（给 B 的 `tests_match.c` 用），不影响功能。
 
 分支：`feat/board-v0.1`、`feat/board-v0.2`、`feat/match`、`feat/controller`、`integration-test`、`main`。
 PR：#1（B，`feat/match`）、#2（C，`feat/controller`）。
