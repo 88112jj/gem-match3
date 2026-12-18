@@ -268,6 +268,30 @@ int main(void)
         CHECK(specials >= 1, "棋盘上出现了特殊宝石");
     }
 
+    printf("== 13. 四连即生成特殊宝石（v0.3.1 新阈值）==\n");
+    {
+        board_t init; quiet_board(&init);
+        init.grid[0][0] = GEM_R; init.grid[0][1] = GEM_R;
+        init.grid[0][2] = GEM_G; init.grid[0][3] = GEM_R;
+        init.grid[1][2] = GEM_R;              /* (0,2)<->(1,2) 后第 0 行前 4 格变 RRRR */
+
+        match_result_t pre; match_scan(&init, &pre);
+        CHECK(pre.cells.count == 0, "摆盘本身没有三连");
+
+        game_t g; game_new_with_board(&g, 0, 25u, &init);
+        cell_t a = {0, 2}, b = {1, 2};
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+        CHECK(ok == 1, "四连交换有效");
+        CHECK(tr.rounds[0].cleared.count == 3, "四连：3 格消失，第 4 格变身（清除数 = 3）");
+
+        int specials = 0;
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                if ((int)g.b.grid[r][c] >= (int)GEM_CROSS) specials++;
+        CHECK(specials >= 1, "四连生成了特殊宝石");
+    }
+
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
 }

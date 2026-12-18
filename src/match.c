@@ -85,8 +85,8 @@ void match_scan(const board_t* b, match_result_t* out)
                 for (int k = start; k < c; ++k)
                     out->row_bits |= 1ULL << (r * BOARD_COLS + k);
 
-                /* 横 5 连及以上 → 记录生成横向宝石（消整行） */
-                if (len >= 5) {
+                /* 横 4 连及以上 → 记录生成横向宝石（消整行）。v0.3.1 起阈值由 5 降为 4 */
+                if (len >= 4) {
                     int mid = start + len / 2;
 #if MATCH_ENABLE_SPECIAL
                     mark_special(out, (cell_t) { r, mid }, GEM_ROW);
@@ -112,8 +112,8 @@ void match_scan(const board_t* b, match_result_t* out)
                 for (int k = start; k < r; ++k)
                     out->col_bits |= 1ULL << (k * BOARD_COLS + c);
 
-                /* 竖 5 连及以上 → 记录生成竖向宝石（消整列） */
-                if (len >= 5) {
+                /* 竖 4 连及以上 → 记录生成竖向宝石（消整列）。v0.3.1 起阈值由 5 降为 4 */
+                if (len >= 4) {
                     int mid = start + len / 2;
 #if MATCH_ENABLE_SPECIAL
                     mark_special(out, (cell_t) { mid, c }, GEM_COL);
