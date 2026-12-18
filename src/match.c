@@ -158,8 +158,9 @@ gem_t match_fx_color(cell_t p)
 
 /* ========== 核心 1：扫描，找横≥3 / 竖≥3 的段 ==========
  * 与旧版的关键差别：特效宝石当作“通配符”参与连续段——它自身没有
- * 可靠底色（交换可能让旁路表滞后），所以只要它夹在同色宝石之间就
- * 算作该段的一部分。这样“交换后特效在消除范围内”就能成立。
+ * 可靠底色（交换可能让旁路表滞后），所以它可以出现在段的开头、中间
+ * 或末尾，只要和同色普通宝石连成≥3 就算作该段的一部分。这样特效生成
+ * 后若已经满足消除条件，下一次级联就能把它消掉并激活。
  * 生成规则：横/竖 4 连 → 直线；≥5 连 → 彩虹；横≥3 与竖≥3 交叉 → 炸弹。
  * 复杂度 O(行数×列数)=O(64)。 */
 
@@ -173,15 +174,29 @@ void match_scan(const board_t* b, match_result_t* out)
     out->row_bits = 0;
     out->col_bits = 0;
 
-    /* ---- 横向扫描：逐行找连续同色段（特效格视为通配符） ---- */
+    /* ---- 横向扫描：逐行找连续同色段（特效格视为通配符） ----
+       特效宝石可能出现在段首，例如 [特效, R, R]。此时要向后找到第一颗
+       普通宝石当作本段颜色，并把前面的特效格一起算进段内，否则它既不会
+       被消除，也不会在生成后的下一次级联里激活。 */
     for (int r = 0; r < BOARD_ROWS; ++r) {
         int c = 0;
         while (c < BOARD_COLS) {
-            gem_t color = b->grid[r][c];
-            /* 空位和特效宝石本身不作为段的起点 */
-            if (color == GEM_EMPTY || color >= GEM_CROSS) { ++c; continue; }
+            gem_t first = b->grid[r][c];
+            if (first == GEM_EMPTY) { ++c; continue; }
 
             int start = c;
+            gem_t color = first;
+            if (first >= GEM_CROSS) {
+                int probe = c;
+                while (probe < BOARD_COLS && b->grid[r][probe] >= GEM_CROSS) ++probe;
+                if (probe >= BOARD_COLS || b->grid[r][probe] == GEM_EMPTY) {
+                    c = probe;
+                    continue;
+                }
+                color = b->grid[r][probe];
+                c = probe;
+            }
+
             while (c < BOARD_COLS) {
                 gem_t g = b->grid[r][c];
                 if (g >= GEM_CROSS) { ++c; continue; }   /* 通配符，延续当前段 */
@@ -209,14 +224,26 @@ void match_scan(const board_t* b, match_result_t* out)
         }
     }
 
-    /* ---- 纵向扫描：逐列，逻辑与横向对称 ---- */
+    /* ---- 纵向扫描：逐列，逻辑与横向对称（同样支持段首特效通配） ---- */
     for (int c = 0; c < BOARD_COLS; ++c) {
         int r = 0;
         while (r < BOARD_ROWS) {
-            gem_t color = b->grid[r][c];
-            if (color == GEM_EMPTY || color >= GEM_CROSS) { ++r; continue; }
+            gem_t first = b->grid[r][c];
+            if (first == GEM_EMPTY) { ++r; continue; }
 
             int start = r;
+            gem_t color = first;
+            if (first >= GEM_CROSS) {
+                int probe = r;
+                while (probe < BOARD_ROWS && b->grid[probe][c] >= GEM_CROSS) ++probe;
+                if (probe >= BOARD_ROWS || b->grid[probe][c] == GEM_EMPTY) {
+                    r = probe;
+                    continue;
+                }
+                color = b->grid[probe][c];
+                r = probe;
+            }
+
             while (r < BOARD_ROWS) {
                 gem_t g = b->grid[r][c];
                 if (g >= GEM_CROSS) { ++r; continue; }

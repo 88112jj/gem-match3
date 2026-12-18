@@ -263,8 +263,9 @@ int main(void)
         int specials = 0;
         for (int r = 0; r < BOARD_ROWS; ++r)
             for (int c = 0; c < BOARD_COLS; ++c)
-                if ((int)g.b.grid[r][c] >= (int)GEM_CROSS) specials++;
-        CHECK(specials >= 1, "棋盘上出现了特殊宝石");
+                if (tr.round_count >= 1 &&
+                    (int)tr.rounds[0].after.grid[r][c] >= (int)GEM_CROSS) specials++;
+        CHECK(specials >= 1, "生成轮结束后棋盘上出现了特殊宝石");
     }
 
     printf("== 13. 四连即生成特殊宝石（v0.3.1 新阈值）==\n");
@@ -310,21 +311,17 @@ int main(void)
 
     printf("== 15. 彩虹按交换对象颜色消除 ==========\n");
     {
-        board_t init;
-        game_t g;
+        board_t b;
+        unsigned seed = 24u;
+        round_t rounds[MAX_CASCADE];
         cell_t rainbow = { -1, -1 };
 
-        quiet_board(&init);
-        init.grid[0][0] = GEM_R; init.grid[0][1] = GEM_R; init.grid[0][2] = GEM_G;
-        init.grid[0][3] = GEM_R; init.grid[0][4] = GEM_R; init.grid[0][5] = GEM_B;
-        init.grid[0][6] = GEM_Y; init.grid[0][7] = GEM_P;
-        init.grid[1][2] = GEM_R;
-        game_new_with_board(&g, 0, 24u, &init);
-        {
-            cell_t a = { 0, 2 }, other = { 1, 2 };
-            turn_result_t tr;
-            CHECK(controller_attempt_swap(&g, a, other, &tr) == 1, "五连交换生成彩虹");
-        }
+        quiet_board(&b);
+        match_reset();
+        for (int c = 0; c < 5; ++c) b.grid[0][c] = GEM_R;   /* 五连生成彩虹 */
+
+        /* 只跑一轮：保留生成出的彩虹，避免后续级联把它按新规则激活掉 */
+        CHECK(match_resolve(&b, &seed, rounds, 1) == 1, "五连生成轮完成");
 
         for (int r = 0; r < BOARD_ROWS && rainbow.r < 0; ++r) {
             for (int c = 0; c < BOARD_COLS; ++c) {
@@ -334,7 +331,7 @@ int main(void)
                 }
             }
         }
-        CHECK(rainbow.r >= 0, "五连后旁路表记录了彩虹");
+        CHECK(rainbow.r >= 0, "生成轮后旁路表记录了彩虹");
 
         if (rainbow.r >= 0) {
             cellset_t out;
@@ -343,12 +340,12 @@ int main(void)
 
             for (int r = 0; r < BOARD_ROWS; ++r)
                 for (int c = 0; c < BOARD_COLS; ++c)
-                    if (g.b.grid[r][c] == GEM_G) expected_g++;
+                    if (b.grid[r][c] == GEM_G) expected_g++;
 
-            int got_g = match_trigger_special(&g.b, rainbow, GEM_G, &out);
+            int got_g = match_trigger_special(&b, rainbow, GEM_G, &out);
             CHECK(got_g == expected_g, "彩虹只消传入的绿色 + 自身");
             for (int i = 0; i < out.count; ++i)
-                if (g.b.grid[out.cells[i].r][out.cells[i].c] == GEM_R) wrong_r++;
+                if (b.grid[out.cells[i].r][out.cells[i].c] == GEM_R) wrong_r++;
             CHECK(wrong_r == 0, "不会误消没有传入的红色");
 
             {
@@ -356,11 +353,48 @@ int main(void)
                 int expected_r = 1;
                 for (int r = 0; r < BOARD_ROWS; ++r)
                     for (int c = 0; c < BOARD_COLS; ++c)
-                        if (g.b.grid[r][c] == GEM_R) expected_r++;
-                CHECK(match_trigger_special(&g.b, rainbow, GEM_R, &out2) == expected_r,
+                        if (b.grid[r][c] == GEM_R) expected_r++;
+                CHECK(match_trigger_special(&b, rainbow, GEM_R, &out2) == expected_r,
                       "传入红色时只消红色 + 彩虹");
             }
         }
+    }
+
+    printf("== 16. 段首特效宝石参与消除并激活 ==\n");
+    {
+        board_t b, vb;
+        match_result_t scan;
+        round_t rounds[MAX_CASCADE];
+        unsigned seed = 9u;
+        int whole_row = 1;
+
+        quiet_board(&b);
+        match_reset();
+        b.grid[3][0] = GEM_ROW;   /* 段首特效 */
+        b.grid[3][1] = GEM_R;
+        b.grid[3][2] = GEM_R;
+        b.grid[3][3] = GEM_G;     /* 截断，保持本段长度为 3 */
+
+        match_scan(&b, &scan);
+        CHECK((scan.cells.bits & (1ULL << (3 * BOARD_COLS + 0))) != 0 &&
+              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 1))) != 0 &&
+              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 2))) != 0,
+              "横段开头的特效宝石也算进三连");
+
+        CHECK(match_resolve(&b, &seed, rounds, MAX_CASCADE) >= 1, "段首三连触发级联");
+        for (int c = 0; c < BOARD_COLS; ++c)
+            if (!(rounds[0].cleared.bits & (1ULL << (3 * BOARD_COLS + c)))) whole_row = 0;
+        CHECK(whole_row, "段首横特效被消除并激活，清空整行");
+
+        quiet_board(&vb);
+        vb.grid[2][5] = GEM_COL;  /* 纵向段首特效 */
+        vb.grid[3][5] = GEM_G;
+        vb.grid[4][5] = GEM_G;
+        match_scan(&vb, &scan);
+        CHECK((scan.cells.bits & (1ULL << (2 * BOARD_COLS + 5))) != 0 &&
+              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 5))) != 0 &&
+              (scan.cells.bits & (1ULL << (4 * BOARD_COLS + 5))) != 0,
+              "纵段开头的特效宝石也算进三连");
     }
 
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
