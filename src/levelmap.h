@@ -15,7 +15,7 @@
 #include "meta.h"   /* profile_t / MAX_LEVELS */
 
 /* 当前实际开放的关卡数（与 controller.c 的 LEVELS 表一致） */
-#define LEVELMAP_NODE_COUNT 3
+#define LEVELMAP_NODE_COUNT 10
 /* 节点表缓冲上限，留到 MAX_LEVELS，方便后续扩关 */
 #define LEVELMAP_MAX_NODES  MAX_LEVELS
 
