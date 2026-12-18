@@ -1,34 +1,106 @@
 ﻿#include <string.h>
 #include "match.h"
 
-/* ================================================================
- * match.c —— B 模块实现：扫描 / 级联 / 特殊宝石 / 提示
- * ----------------------------------------------------------------
- * 建议阅读顺序：
- *   1) queue_*                 —— 环形队列，BFS 与级联共用的基础工具；
- *   2) cellset_add / mark_special —— 内部小工具（位图置位、特殊宝石登记）；
- *   3) match_scan              —— 核心 1：扫描连续同色段，产出待消除格子与特殊宝石；
- *   4) match_resolve           —— 核心 2：级联主循环（消 → 落 → 补 → 再消）；
- *   5) match_trigger_special   —— 核心 3：三类特殊宝石的触发效果；
- *   6) match_find_hint         —— 核心 4：穷举相邻交换找可行走法。
- *
- * 贯穿全文的设计要点：
- *   - 不用递归：BFS 借助环形队列，级联借助 for 循环 + MAX_CASCADE 上限；
- *   - 位图负责集合运算（去重 / 并 / 交 / 差），数组负责按顺序遍历；
- *   - 特殊宝石所在格“原地变身”而不消失，所以要从 cleared 中剔除。
- * ================================================================ */
-
-/* 特殊宝石开关：v0.3 起启用（C 已接入触发）。
-   界面层还没有接入 match_trigger_special，开启会生成不会触发的“死子”，
-   所以初版让 5 连按普通消除处理。第 15 周扩展项做好触发后改为 1。 */
+/* 特殊宝石开关：保留原设计（默认启用）。 */
 #ifndef MATCH_ENABLE_SPECIAL
 #define MATCH_ENABLE_SPECIAL 1
 #endif
 
+/* ================================================================
+ * B 模块内部：特效旁路表
+ * ----------------------------------------------------------------
+ * 为什么需要它：A 的 gems.h 只提供 6/7/8 三个特殊取值，不足以表达
+ * “直线 / 彩虹 / 炸弹”四种特效，也不能改 A 去加字段。于是：
+ *   - grid 里仍然只放 GEM_CROSS(6)/GEM_ROW(7)/GEM_COL(8) 标记，
+ *     让 A 的 board_values_valid、C 的交换判断、D 的绘制都不受影响；
+ *   - 特效的真实种类与底色放在本文件的 s_fx 表中（按格子坐标索引）。
+ * sync_fx_table() 负责把这张表与 grid 对齐：交换、C 的直接清除、
+ * 下落都会让两者短暂不一致，每次进入 B 的核心函数前先同步一次。
+ * ================================================================ */
+typedef struct {
+    int   kind;    /* fx_kind_t */
+    gem_t color;   /* 变身前的底色，保留给 D 将来画对应颜色 */
+} fx_slot_t;
+
+static fx_slot_t s_fx[BOARD_ROWS][BOARD_COLS];
+
+/* grid 值 → 兜底特效种类：7=横、8=竖、6 默认当炸弹；
+   彩虹无法只靠 grid 值区分，必须由旁路表记录，见 sync_fx_table。 */
+static int fx_kind_from_grid(gem_t g)
+{
+    if (g == GEM_ROW)   return FX_ROW;
+    if (g == GEM_COL)   return FX_COL;
+    if (g == GEM_CROSS) return FX_BOMB;
+    return FX_NONE;
+}
+
+/* 把旁路表与当前棋盘对齐。
+   典型场景：C 交换了两格（grid 变、表没变）、C 的彩虹触发直接清了格、
+   board_shuffle 重排了棋盘。做法是收集“表有标记但 grid 已普通”的条目，
+   再分配给“grid 是特效但表没标记”的格子。 */
+static void sync_fx_table(const board_t* b)
+{
+    fx_slot_t lost[MAX_CELLS];
+    int missing[MAX_CELLS];
+    int n_lost = 0, n_missing = 0;
+
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            gem_t g = b->grid[r][c];
+            int id = r * BOARD_COLS + c;
+            if (g < GEM_CROSS && s_fx[r][c].kind != FX_NONE) {
+                lost[n_lost++] = s_fx[r][c];              /* 标记已失效，暂存 */
+                s_fx[r][c].kind = FX_NONE;
+                s_fx[r][c].color = GEM_EMPTY;
+            } else if (g >= GEM_CROSS && s_fx[r][c].kind == FX_NONE) {
+                missing[n_missing++] = id;                /* 有特效标记但缺元数据 */
+            }
+        }
+    }
+    for (int i = 0; i < n_missing; ++i) {
+        int id = missing[i];
+        int r = id / BOARD_COLS, c = id % BOARD_COLS;
+        int guess = fx_kind_from_grid(b->grid[r][c]);
+        if (i < n_lost) {                                 /* 优先用刚失效的条目（交换场景） */
+            s_fx[r][c].kind  = lost[i].kind;
+            s_fx[r][c].color = lost[i].color;
+        } else {
+            s_fx[r][c].kind  = guess;                     /* 否则按 grid 值兜底 */
+            s_fx[r][c].color = GEM_EMPTY;
+        }
+    }
+}
+
+/* 特效强度：彩虹 > 炸弹 > 直线。同一格生成多种特效时取最强的。 */
+static int fx_rank(int k)
+{
+    if (k == FX_RAINBOW) return 3;
+    if (k == FX_BOMB)    return 2;
+    if (k == FX_ROW || k == FX_COL) return 1;
+    return 0;
+}
+
+/* 登记本次要生成的特效（同格取强度最高者，低强度直接忽略） */
+static void mark_special(match_result_t* out, cell_t p, int kind, gem_t color)
+{
+    for (int i = 0; i < out->special_count; ++i) {
+        if (out->special_pos[i].r == p.r && out->special_pos[i].c == p.c) {
+            if (fx_rank(kind) > fx_rank(out->special_kind[i])) {
+                out->special_kind[i]  = kind;
+                out->special_color[i] = color;
+            }
+            return;
+        }
+    }
+    out->special_pos[out->special_count]   = p;
+    out->special_kind[out->special_count]  = kind;
+    out->special_color[out->special_count] = color;
+    out->special_count++;
+}
+
 /* ========== 环形队列：先进先出，满/空都要判断 ==========
- * 数据结构：定长数组实现的循环队列。head/tail 对 MAX_CELLS 取模绕回，
- * 用 size 显式记录长度来区分“满”(size==MAX_CELLS) 与“空”(size==0)，
- * 因此不需要牺牲一个存储位置。入队 / 出队均为 O(1)。 */
+ * 定长数组实现，head/tail 对 MAX_CELLS 取模绕回，size 区分满 / 空。
+ * 特效激活的连锁也用它做 BFS，避免递归。 */
 
 void queue_init(queue_t* q)
 {
@@ -40,25 +112,22 @@ void queue_init(queue_t* q)
 int queue_push(queue_t* q, int v)
 {
     if (q->size == MAX_CELLS) return 0;              /* 满了，压不进去 */
-    q->buf[q->tail] = v;                             /* 写到 tail 指向的空位 */
-    q->tail = (q->tail + 1) % MAX_CELLS;             /* 环形：到头绕回 0 */
-    q->size++;                                       /* 长度 +1 */
+    q->buf[q->tail] = v;
+    q->tail = (q->tail + 1) % MAX_CELLS;             /* 环形：到头绕回 */
+    q->size++;
     return 1;
 }
 
 int queue_pop(queue_t* q, int* v)
 {
     if (q->size == 0) return 0;                      /* 空了，弹不出来 */
-    *v = q->buf[q->head];                            /* 取队首元素 */
-    q->head = (q->head + 1) % MAX_CELLS;             /* 队首后移一位（环形） */
-    q->size--;                                       /* 长度 -1 */
+    *v = q->buf[q->head];
+    q->head = (q->head + 1) % MAX_CELLS;
+    q->size--;
     return 1;
 }
 
-/* 内部小工具：把一个坐标写进集合
- * id = r*BOARD_COLS + c 把二维坐标压成一维编号（0..63）；
- * bits |= 1ULL<<id 置位，若该位已是 1 则保持不变 → 天然去重；
- * 同时把坐标追加到 cells[]，count 记录个数，供后续顺序遍历。 */
+/* 内部小工具：把一个坐标写进集合（位图直接置位，天然去重） */
 static void cellset_add(cellset_t* s, cell_t p)
 {
     int id = p.r * BOARD_COLS + p.c;
@@ -66,36 +135,27 @@ static void cellset_add(cellset_t* s, cell_t p)
     s->cells[s->count++] = p;
 }
 
-/* 内部小工具：登记 / 升级特殊宝石
- * 若同一格已被登记过（例如既是 4 连又是交叉格），则把它升级为
- * GEM_CROSS（十字，效果最强）；否则在数组末尾追加一条新记录。
- * 特殊宝石数量很少，线性查找 special_count 的 O(n) 开销可忽略。 */
-static void mark_special(match_result_t* out, cell_t p, int kind)
+/* 清空 / 查询特效旁路表（供开局与 D 查询） */
+void match_reset(void)
 {
-    for (int i = 0; i < out->special_count; ++i) {
-        if (out->special_pos[i].r == p.r && out->special_pos[i].c == p.c) {
-            out->special_kind[i] = kind;   /* 同一格既是5连又是交叉 → 升级为十字（更强） */
-            return;
-        }
-    }
-    out->special_pos[out->special_count] = p;
-    out->special_kind[out->special_count++] = kind;
+    memset(s_fx, 0, sizeof s_fx);
+}
+
+int match_fx_kind(cell_t p)
+{
+    if (p.r < 0 || p.r >= BOARD_ROWS || p.c < 0 || p.c >= BOARD_COLS) return FX_NONE;
+    return s_fx[p.r][p.c].kind;
 }
 
 /* ========== 核心 1：扫描，找横≥3 / 竖≥3 的段 ==========
- * 算法：对每一行做“行程扫描”（run-length scan），用 color 记录当前段颜色，
- *       内循环一直走到颜色变化，得到段长 len；len≥3 即合格。
- *       对每一列重复同样的过程。整体时间复杂度 O(行数×列数)=O(64)，
- *       空间复杂度 O(1)（只用了若干局部变量与输出位图）。
- * 产物：
- *   - row_bits / col_bits：合格段的格子位图；
- *   - cells：两者按位或后展开的待消除集合（重复格只算一次）；
- *   - 交叉格 = row_bits & col_bits，生成十字宝石；
- *   - 4 连及以上段的中点生成行 / 列宝石。 */
+ * 与旧版的关键差别：特效宝石当作“通配符”参与连续段——它自身没有
+ * 可靠底色（交换可能让旁路表滞后），所以只要它夹在同色宝石之间就
+ * 算作该段的一部分。这样“交换后特效在消除范围内”就能成立。
+ * 生成规则：横/竖 4 连 → 直线；≥5 连 → 彩虹；横≥3 与竖≥3 交叉 → 炸弹。
+ * 复杂度 O(行数×列数)=O(64)。 */
 
 void match_scan(const board_t* b, match_result_t* out)
 {
-    /* 清空上一次的输出，保证同一结构体被多次调用时结果互不干扰 */
     out->cells.count = 0;
     out->cells.bits = 0;
     out->runs = 0;
@@ -104,36 +164,43 @@ void match_scan(const board_t* b, match_result_t* out)
     out->row_bits = 0;
     out->col_bits = 0;
 
-    /* ---- 横向扫描：逐行找连续同色段 ---- */
+    /* ---- 横向扫描：逐行找连续同色段（特效格视为通配符） ---- */
     for (int r = 0; r < BOARD_ROWS; ++r) {
         int c = 0;
         while (c < BOARD_COLS) {
             gem_t color = b->grid[r][c];
-            /* 空位和特殊宝石都不参与普通匹配，直接跳过该格 */
+            /* 空位和特效宝石本身不作为段的起点 */
             if (color == GEM_EMPTY || color >= GEM_CROSS) { ++c; continue; }
 
             int start = c;
-            while (c < BOARD_COLS && b->grid[r][c] == color) ++c;  /* 走到段尾 */
-            int len = c - start;                                   /* 段长 */
+            while (c < BOARD_COLS) {
+                gem_t g = b->grid[r][c];
+                if (g >= GEM_CROSS) { ++c; continue; }   /* 通配符，延续当前段 */
+                if (g == color) { ++c; continue; }
+                break;
+            }
+            int len = c - start;
 
             if (len >= 3) {
                 ++out->runs;
-                /* 把整段每一格在 row_bits 中置位 */
+                /* 特效通配符格也要进消除集合：只有“在消除范围内”才能被激活 */
                 for (int k = start; k < c; ++k)
                     out->row_bits |= 1ULL << (r * BOARD_COLS + k);
 
-                /* 横 4 连及以上 → 记录生成横向宝石（消整行）。v0.3.1 起阈值由 5 降为 4 */
-                if (len >= 4) {
-                    int mid = start + len / 2;   /* 取段中点作为变身位置 */
 #if MATCH_ENABLE_SPECIAL
-                    mark_special(out, (cell_t) { r, mid }, GEM_ROW);
-#endif
+                if (len >= 5) {
+                    int mid = start + len / 2;
+                    mark_special(out, (cell_t){ r, mid }, FX_RAINBOW, color);
+                } else if (len == 4) {
+                    int mid = start + len / 2;
+                    mark_special(out, (cell_t){ r, mid }, FX_ROW, color);
                 }
+#endif
             }
         }
     }
 
-    /* ---- 纵向扫描：逐列找连续同色段（与横向完全对称） ---- */
+    /* ---- 纵向扫描：逐列，逻辑与横向对称 ---- */
     for (int c = 0; c < BOARD_COLS; ++c) {
         int r = 0;
         while (r < BOARD_ROWS) {
@@ -141,82 +208,140 @@ void match_scan(const board_t* b, match_result_t* out)
             if (color == GEM_EMPTY || color >= GEM_CROSS) { ++r; continue; }
 
             int start = r;
-            while (r < BOARD_ROWS && b->grid[r][c] == color) ++r;
+            while (r < BOARD_ROWS) {
+                gem_t g = b->grid[r][c];
+                if (g >= GEM_CROSS) { ++r; continue; }
+                if (g == color) { ++r; continue; }
+                break;
+            }
             int len = r - start;
 
             if (len >= 3) {
                 ++out->runs;
-                /* 把整段每一格在 col_bits 中置位 */
+                /* 同上：特效通配符格进消除集合，才能被激活 */
                 for (int k = start; k < r; ++k)
                     out->col_bits |= 1ULL << (k * BOARD_COLS + c);
 
-                /* 竖 4 连及以上 → 记录生成竖向宝石（消整列）。v0.3.1 起阈值由 5 降为 4 */
-                if (len >= 4) {
-                    int mid = start + len / 2;
 #if MATCH_ENABLE_SPECIAL
-                    mark_special(out, (cell_t) { mid, c }, GEM_COL);
-#endif
+                if (len >= 5) {
+                    int mid = start + len / 2;
+                    mark_special(out, (cell_t){ mid, c }, FX_RAINBOW, color);
+                } else if (len == 4) {
+                    int mid = start + len / 2;
+                    mark_special(out, (cell_t){ mid, c }, FX_COL, color);
                 }
+#endif
             }
         }
     }
 
-    /* ---- 合并 + 位图去重 + 展开为坐标数组 ----
-     * 横段位图与竖段位图取并集，重叠格只有一位 → 自动去重；
-     * 再逐位检查，把置位的格子按 id 递增顺序展开到 cells[]。 */
+    /* ---- 合并 + 位图去重 + 展开为坐标数组 ---- */
     out->cells.bits = out->row_bits | out->col_bits;
     for (int id = 0; id < MAX_CELLS; ++id) {
         if (out->cells.bits & (1ULL << id))
             out->cells.cells[out->cells.count++] = (cell_t){ id / BOARD_COLS, id % BOARD_COLS };
     }
 
-    /* ---- 交叉格：横段位图 ∩ 竖段位图 → 生成十字宝石 ----
-     * 交叉格既属于某横≥3段又属于某竖≥3段，位图按位与一步求出；
-     * 每个交叉格登记一个 GEM_CROSS（mark_special 会自动升级重复格）。 */
+    /* ---- T/L 型：横≥3 段与竖≥3 段的交叉格 → 炸弹（强度高于直线） ---- */
     uint64_t cross = out->row_bits & out->col_bits;
     for (int id = 0; id < MAX_CELLS; ++id) {
         if (cross & (1ULL << id)) {
             ++out->crossed;
 #if MATCH_ENABLE_SPECIAL
-            mark_special(out, (cell_t) { id / BOARD_COLS, id% BOARD_COLS }, GEM_CROSS);
+            cell_t p = (cell_t){ id / BOARD_COLS, id % BOARD_COLS };
+            gem_t color = b->grid[p.r][p.c];
+            mark_special(out, p, FX_BOMB, color);
 #endif
         }
     }
 }
 
+/* ---- 特效激活：算某个特效格被消除时要追加清空的范围 ----
+ * ROW 整行、COL 整列、BOMB 上下左右+自身；彩虹靠交换激活，这里不处理。
+ * 结果写进 mask，位图天然去重。 */
+static void fx_blast_mask(const board_t* b, cell_t p, uint64_t* mask)
+{
+    int kind = s_fx[p.r][p.c].kind;
+    if (kind == FX_ROW) {
+        for (int c = 0; c < BOARD_COLS; ++c) *mask |= 1ULL << (p.r * BOARD_COLS + c);
+    } else if (kind == FX_COL) {
+        for (int r = 0; r < BOARD_ROWS; ++r) *mask |= 1ULL << (r * BOARD_COLS + p.c);
+    } else if (kind == FX_BOMB) {
+        static const int dr[4] = { -1, 1, 0, 0 };
+        static const int dc[4] = {  0, 0,-1, 1 };
+        *mask |= 1ULL << (p.r * BOARD_COLS + p.c);            /* 自身 */
+        for (int k = 0; k < 4; ++k) {
+            int nr = p.r + dr[k], nc = p.c + dc[k];
+            if (nr < 0 || nr >= BOARD_ROWS || nc < 0 || nc >= BOARD_COLS) continue;
+            *mask |= 1ULL << (nr * BOARD_COLS + nc);
+        }
+    }
+    (void)b;
+}
+
 /* ========== 核心 2：级联主循环 ==========
- * 一次操作的完整流程，循环执行直到无可消除或达到上限：
- *   ① match_scan 扫描当前棋盘；
- *   ② 记录 before 快照，并把待变身格从 cleared 中剔除（它们不消失）；
- *   ③ 清空普通格 → 在原地写入特殊宝石 → 计算基础分；
- *   ④ 调用 A 的 board_gravity（下落）与 board_refill（补充随机新宝石）；
- *   ⑤ 记录 after 快照，进入下一轮扫描。
- * 终止条件：res.cells.count==0（无消除）、iter 达到 MAX_CASCADE(12)、
- *           或快照数组写满（n==cap）。返回值 n 是实际轮数。
- * 每轮 round_t 都包含完整信息，C 计分、D 播动画只需遍历 rounds[0..n-1]。 */
+ * 每轮：扫描 → 记快照 → 剔除原地变身格 → 特效激活 BFS（连锁）→
+ * 真正清空 → 写入新特效 → 计分 → 下落 + 补充 → 记 after 快照。
+ * 特效激活用环形队列做 BFS：被波及的格子里若还有特效，继续入队，
+ * 于是“炸弹炸到直线、直线又消一整行”这类连锁能自然完成。 */
 
 int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
 {
     int n = 0;
-    fall_t falls[MAX_CELLS];   /* 下落记录，给 D 播动画用（暂时只传给 A 的接口） */
+    fall_t falls[MAX_CELLS];
 
     for (int iter = 0; iter < MAX_CASCADE && n < cap; ++iter) {
+        sync_fx_table(b);                 /* 先让旁路表与棋盘一致 */
+
         match_result_t res;
         match_scan(b, &res);
-        if (res.cells.count == 0) break;             /* 没得消了，终止 */
+        if (res.cells.count == 0) break;  /* 没得消了，终止 */
 
         round_t* rd = &rounds[n++];
         rd->index = iter + 1;
-        rd->cleared = res.cells;                     /* 先整份复制 */
-        board_clone(b, &rd->before);                 /* 消除前拍照 */
+        rd->cleared = res.cells;          /* 先整份复制 */
+        board_clone(b, &rd->before);
 
-        /* 要变特殊宝石的格子从 cleared 里剔除：它们不消失，只变身。
-         * 位图差集用 &~ 一步完成。 */
+        /* 要变身为特效的格子从 cleared 剔除：它们不消失，只变身 */
+        uint64_t gen_mask = 0;
         for (int i = 0; i < res.special_count; ++i) {
             cell_t p = res.special_pos[i];
-            rd->cleared.bits &= ~(1ULL << (p.r * BOARD_COLS + p.c));
+            uint64_t bit = 1ULL << (p.r * BOARD_COLS + p.c);
+            rd->cleared.bits &= ~bit;
+            gen_mask |= bit;
         }
-        /* 按位图重建 cleared.cells，保证动画不会显示“变身格被消掉” */
+
+        /* ---- 特效激活的 BFS 连锁 ---- */
+        queue_t q;
+        queue_init(&q);
+        uint64_t processed = 0;
+        for (int id = 0; id < MAX_CELLS; ++id) {
+            if (rd->cleared.bits & (1ULL << id)) {
+                int r = id / BOARD_COLS, c = id % BOARD_COLS;
+                if (b->grid[r][c] >= GEM_CROSS) queue_push(&q, id);
+            }
+        }
+        while (q.size > 0) {
+            int id;
+            queue_pop(&q, &id);
+            if (processed & (1ULL << id)) continue;
+            processed |= 1ULL << id;
+            cell_t p = (cell_t){ id / BOARD_COLS, id % BOARD_COLS };
+            uint64_t blast = 0;
+            fx_blast_mask(b, p, &blast);
+            if (blast == 0) continue;
+            for (int k = 0; k < MAX_CELLS; ++k) {
+                if (!(blast & (1ULL << k))) continue;
+                rd->cleared.bits |= 1ULL << k;
+                int rr = k / BOARD_COLS, cc = k % BOARD_COLS;
+                if (b->grid[rr][cc] >= GEM_CROSS && !(processed & (1ULL << k)))
+                    queue_push(&q, k);    /* 波及到其它特效 → 连锁 */
+            }
+        }
+        /* 新生成的特效格始终保留（不参与本次清空） */
+        rd->cleared.bits &= ~gen_mask;
+
+        /* 按位图重建 cleared.cells */
         int k = 0;
         for (int id = 0; id < MAX_CELLS; ++id) {
             if (rd->cleared.bits & (1ULL << id))
@@ -224,79 +349,94 @@ int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
         }
         rd->cleared.count = k;
 
-        /* 真正清空格子（普通格子写 GEM_EMPTY） */
+        /* 真正清空格子，并清掉对应特效元数据 */
         for (int i = 0; i < rd->cleared.count; ++i) {
             cell_t p = rd->cleared.cells[i];
             b->grid[p.r][p.c] = GEM_EMPTY;
+            s_fx[p.r][p.c].kind = FX_NONE;
+            s_fx[p.r][p.c].color = GEM_EMPTY;
         }
 
-        /* 原地生成特殊宝石（这些位置本来就没被清空） */
+        /* 原地生成特效：grid 放标记，旁路表放真实种类与底色 */
         for (int i = 0; i < res.special_count; ++i) {
             cell_t p = res.special_pos[i];
-            b->grid[p.r][p.c] = (gem_t)res.special_kind[i];
+            int kind = res.special_kind[i];
+            gem_t mark = (kind == FX_ROW) ? GEM_ROW :
+                         (kind == FX_COL) ? GEM_COL : GEM_CROSS;
+            b->grid[p.r][p.c] = (gem_t)mark;
+            s_fx[p.r][p.c].kind  = kind;
+            s_fx[p.r][p.c].color = res.special_color[i];
         }
 
-        /* 基础分：普通消除每格 10 分，特殊宝石每个 50 分（C 可再乘倍率） */
+        /* 基础分：普通消除每格 10 分，新生成特效每个 50 分 */
         rd->score = rd->cleared.count * 10 + res.special_count * 50;
 
-        /* 下落 + 补充（调 A 的接口）：重力让上方宝石填充空位，
-         * 顶部空出的格子用 seed 伪随机补充新宝石，然后拍照记录 after。 */
-        board_gravity(b, falls, MAX_CELLS);
+        /* 下落 + 补充（调 A 的接口），并把特效元数据跟着 fall 记录搬家 */
+        int nfall = board_gravity(b, falls, MAX_CELLS);
+        if (nfall > 0) {
+            fx_slot_t moved[MAX_CELLS];
+            memset(moved, 0, sizeof moved);
+            for (int id = 0; id < MAX_CELLS; ++id) {
+                int r = id / BOARD_COLS, c = id % BOARD_COLS;
+                int dest = id;
+                for (int i = 0; i < nfall; ++i) {
+                    if (falls[i].from.r == r && falls[i].from.c == c) {
+                        dest = falls[i].to.r * BOARD_COLS + falls[i].to.c;
+                        break;
+                    }
+                }
+                moved[dest] = s_fx[r][c];
+            }
+            memcpy(s_fx, moved, sizeof s_fx);
+        }
         board_refill(b, seed);
-        board_clone(b, &rd->after);                  /* 消除后拍照 */
+        board_clone(b, &rd->after);
     }
-
-    /* 不变量：返回后棋盘不应有 GEM_EMPTY（断言写在测试里） */
     return n;
 }
 
-/* ========== 核心 3：触发特殊宝石 ==========
- * 由玩家点击特殊宝石时调用（界面层接入后）。根据宝石类型计算受影响格子：
- *   - GEM_CROSS 十字：整行 + 整列（8+8-1=15 格，交集靠位图去重）；
- *   - GEM_ROW   横向：整行 8 格；
- *   - GEM_COL   竖向：整列 8 格；
- *   - 其它（普通宝石 / 空格）：返回 0 表示触发失败。
- * 返回的 cellset_t 可直接喂给后续的消除流程。 */
+/* ========== 核心 3：交换时的特效触发判定 ==========
+ * C 在交换后对落点是特效的格子调用本函数：
+ *   - 彩虹：返回“全场与被交换宝石同色”的格子集（含自身），C 负责清空；
+ *   - 直线 / 炸弹：返回 0，于是 C 走 match_scan 流程，
+ *     特效只有在后续被消除时才通过 match_resolve 激活。
+ * 彩虹的伙伴颜色从四邻中找一颗普通宝石取得（交换后它就在旁边）。 */
 
 int match_trigger_special(const board_t* b, cell_t pos, cellset_t* out)
 {
-    gem_t g = b->grid[pos.r][pos.c];
     out->count = 0;
     out->bits = 0;
+    if (pos.r < 0 || pos.r >= BOARD_ROWS || pos.c < 0 || pos.c >= BOARD_COLS) return 0;
 
-    if (g == GEM_CROSS) {
-        /* 十字：整行 + 整列，交集处位图自动去重 */
-        for (int c = 0; c < BOARD_COLS; ++c)
-            cellset_add(out, (cell_t) { pos.r, c });
-        for (int r = 0; r < BOARD_ROWS; ++r) {
-            int id = r * BOARD_COLS + pos.c;
-            if (!(out->bits & (1ULL << id)))         /* 交叉点已由整行加入，跳过避免重复 */
-                cellset_add(out, (cell_t) { r, pos.c });
+    sync_fx_table(b);
+    if (s_fx[pos.r][pos.c].kind != FX_RAINBOW) return 0;   /* 只有彩虹靠交换激活 */
+
+    gem_t partner = GEM_EMPTY;
+    static const int dr[4] = { -1, 1, 0, 0 };
+    static const int dc[4] = {  0, 0,-1, 1 };
+    for (int i = 0; i < 4; ++i) {
+        int nr = pos.r + dr[i], nc = pos.c + dc[i];
+        if (nr < 0 || nr >= BOARD_ROWS || nc < 0 || nc >= BOARD_COLS) continue;
+        gem_t g = b->grid[nr][nc];
+        if (g > GEM_EMPTY && g < GEM_CROSS) { partner = g; break; }
+    }
+    if (partner == GEM_EMPTY) return 0;
+
+    /* 全场同色 + 彩虹自身（自身要被消掉，避免残留在棋盘上） */
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            if (b->grid[r][c] == partner)
+                cellset_add(out, (cell_t){ r, c });
         }
     }
-    else if (g == GEM_ROW) {
-        /* 横向宝石：整行 */
-        for (int c = 0; c < BOARD_COLS; ++c)
-            cellset_add(out, (cell_t) { pos.r, c });
-    }
-    else if (g == GEM_COL) {
-        /* 竖向宝石：整列 */
-        for (int r = 0; r < BOARD_ROWS; ++r)
-            cellset_add(out, (cell_t) { r, pos.c });
-    }
-    else {
-        return 0;   /* 不是特殊宝石，触发失败 */
-    }
+    int pid = pos.r * BOARD_COLS + pos.c;
+    if (!(out->bits & (1ULL << pid))) cellset_add(out, pos);
     return out->count;
 }
 
 /* ========== 核心 4：提示，找一对能消的交换 ==========
- * 算法：穷举所有“向右”和“向下”的相邻交换（每种约 8×8=64 次，
- *       共约 112 对，只试右/下可避免与左/上重复枚举），
- *       对每对：复制棋盘 → 试交换 → match_scan 检查是否产生消除，
- *       找到第一组可行交换就写回 a/b2 并返回 1。
- * 复杂度：O(候选交换数 × 扫描代价) = O(64×64)，对 8×8 棋盘足够快。
- * 返回 0 表示当前棋盘无可行走法，C 可据此让 A 洗牌。 */
+ * 穷举向右 / 向下的相邻交换，临时交换后 match_scan 判断能否消除。
+ * match_scan 不写旁路表，所以在临时棋盘上调用是安全的。 */
 
 int match_find_hint(const board_t* b, cell_t* a, cell_t* b2)
 {
@@ -305,10 +445,9 @@ int match_find_hint(const board_t* b, cell_t* a, cell_t* b2)
 
     for (int r = 0; r < BOARD_ROWS; ++r) {
         for (int c = 0; c < BOARD_COLS; ++c) {
-            /* 向右试交换（只试右邻，避免与左邻重复） */
             if (c + 1 < BOARD_COLS) {
                 board_clone(b, &tmp);
-                board_swap(&tmp, (cell_t) { r, c }, (cell_t) { r, c + 1 });
+                board_swap(&tmp, (cell_t){ r, c }, (cell_t){ r, c + 1 });
                 match_scan(&tmp, &res);
                 if (res.cells.count > 0) {
                     *a = (cell_t){ r, c };
@@ -316,10 +455,9 @@ int match_find_hint(const board_t* b, cell_t* a, cell_t* b2)
                     return 1;
                 }
             }
-            /* 向下试交换（只试下邻，避免与上邻重复） */
             if (r + 1 < BOARD_ROWS) {
                 board_clone(b, &tmp);
-                board_swap(&tmp, (cell_t) { r, c }, (cell_t) { r + 1, c });
+                board_swap(&tmp, (cell_t){ r, c }, (cell_t){ r + 1, c });
                 match_scan(&tmp, &res);
                 if (res.cells.count > 0) {
                     *a = (cell_t){ r, c };
@@ -329,5 +467,5 @@ int match_find_hint(const board_t* b, cell_t* a, cell_t* b2)
             }
         }
     }
-    return 0;   /* 无解，C 可据此让 A 洗牌 */
+    return 0;
 }

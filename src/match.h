@@ -6,7 +6,7 @@
  * ----------------------------------------------------------------
  * 本模块职责：
  *   扫描棋盘上连续同色段 → 判定可消除格子 → 执行级联消除 →
- *   生成 / 触发特殊宝石 → 为玩家提供“可行走法”提示。
+ *   生成 / 触发特效宝石 → 为玩家提供“可行走法”提示。
  * 依赖边界：
  *   只依赖 A 模块的 board.h（棋盘数据结构与基础操作），
  *   不直接调用计分（C）和界面（D）；而是通过 round_t 快照
@@ -21,6 +21,15 @@
  *   - 环形队列 queue_t：定长数组 + head/tail 取模，先进先出，
  *     供 BFS 和级联共用，避免递归带来的栈开销；
  *   - 结构体快照 match_result_t / round_t：模块之间的数据契约。
+ *
+ * 特效宝石机制（对齐“开心消消乐”，v0.5）：
+ *   - 横 4 / 竖 4 → 直线特效（ROW / COL），生成后留在棋盘，不立即触发；
+ *   - 5 连及以上 → 彩虹（RAINBOW），交换时消全屏同色；
+ *   - T / L 型（横≥3 与竖≥3 交叉） → 炸弹（BOMB），
+ *     激活时炸自身与上下左右共 5 格，并连锁范围内其它特效。
+ *   关键：特效只在“自己被消除”时激活（彩虹例外，靠交换激活）。
+ *   由于不能改 A 的 board_t，特效的“种类 + 底色”由 B 模块内部的
+ *   旁路表保存，grid 中仍只放 GEM_CROSS/GEM_ROW/GEM_COL 标记。
  * ================================================================ */
 
 #include <stdint.h>
@@ -31,6 +40,20 @@
 #define MAX_CELLS   (BOARD_ROWS * BOARD_COLS)   /* 64 格 */
 /* 级联轮次上限：一次玩家操作最多连锁 12 轮，防止极端情况下死循环 */
 #define MAX_CASCADE 12                          /* 级联上限，防止死循环 */
+
+/* ----------------------------------------------------------------
+ * fx_kind_t：特效宝石的真实种类
+ * 说明：gem_t 只有 6/7/8 三个特殊取值（A 的 gems.h 不能改），
+ *       不足以区分“直线 / 彩虹 / 炸弹”四种特效，故在 B 内部
+ *       另设种类枚举，grid 只负责放一个 >= GEM_CROSS 的标记。
+ * ---------------------------------------------------------------- */
+typedef enum {
+    FX_NONE = 0,   /* 普通宝石，无特效 */
+    FX_ROW,        /* 横特效：激活时消整行 */
+    FX_COL,        /* 竖特效：激活时消整列 */
+    FX_RAINBOW,    /* 彩虹：交换时消全屏同色（唯一靠交换激活的特效） */
+    FX_BOMB        /* 炸弹：激活时炸上下左右 + 自身，共 5 格 */
+} fx_kind_t;
 
 /* ----------------------------------------------------------------
  * cellset_t：位图集合（格子集合）
@@ -52,7 +75,7 @@ typedef struct {
  * 两者都对 MAX_CELLS 取模形成“环”，size 单独记录长度以区分满 / 空：
  *   - 入队：buf[tail]=v; tail=(tail+1)%MAX_CELLS; size++；
  *   - 出队：v=buf[head]; head=(head+1)%MAX_CELLS; size--。
- * 避免数组整体搬移，入队出队都是 O(1)。
+ * 避免数组整体搬移，入队出队都是 O(1)。特效激活的连锁也用它做 BFS。
  * ---------------------------------------------------------------- */
 typedef struct {
     int buf[MAX_CELLS];            /* 存的是格子编号 id = r*列数+c */
@@ -76,8 +99,8 @@ typedef struct {
  * match_result_t：一次 match_scan() 的输出
  * cells 是最终要消除的格子集合；row_bits / col_bits 分别记录
  * “属于横向≥3段”和“属于纵向≥3段”的格子，二者按位与即得交叉格。
- * special_pos[] / special_kind[] / special_count 记录本次要原地
- * 变身的特殊宝石（4 连生成行/列宝石，交叉生成十字宝石）。
+ * special_pos[] / special_kind[] / special_color[] / special_count
+ * 记录本次要原地变身为特效的格子：位置、种类、原本颜色。
  * ---------------------------------------------------------------- */
 typedef struct {
     cellset_t cells;                       /* 要消除的格子（横≥3 或 竖≥3） */
@@ -86,10 +109,11 @@ typedef struct {
     int       runs;                        /* 合格段数（横≥3 段 + 竖≥3 段） */
     int       crossed;                     /* 交叉格个数（同属横段和竖段） */
 
-    /* 特殊宝石生成信息：本次消除后原地变身，不消失 */
+    /* 特效生成信息：本次消除后原地变身，不消失 */
     cell_t    special_pos[MAX_CELLS];      /* 生成位置 */
-    int       special_kind[MAX_CELLS];     /* GEM_CROSS / GEM_ROW / GEM_COL */
-    int       special_count;               /* 本次生成的特殊宝石数量 */
+    int       special_kind[MAX_CELLS];     /* fx_kind_t：ROW/COL/RAINBOW/BOMB */
+    gem_t     special_color[MAX_CELLS];    /* 变身前的底色，供彩虹匹配用 */
+    int       special_count;               /* 本次生成的特效数量 */
 } match_result_t;
 
 /* 环形队列操作：init 初始化为空；push 成功返回 1、满返回 0；
@@ -98,14 +122,22 @@ void queue_init(queue_t* q);
 int  queue_push(queue_t* q, int v);
 int  queue_pop(queue_t* q, int* v);
 
+/* B 模块内部特效状态管理：
+   match_reset      —— 清空特效旁路表（开局 / 重开时可调用，非必须）；
+   match_fx_kind    —— 查询某格的特效种类，返回 fx_kind_t（供 D 将来绘制图标）。
+   不调用也能工作：match_scan 会自动把旁路表与 grid 对齐。 */
+void match_reset(void);
+int  match_fx_kind(cell_t p);
+
 /* 核心接口：
-   match_scan     —— 扫描棋盘，找出所有可消除段与待生成特殊宝石；
+   match_scan     —— 扫描棋盘，找出所有可消除段与待生成特效；
    match_resolve  —— 级联主循环，返回实际发生的轮数（写入 rounds[0..n-1]）；
    match_find_hint—— 穷举相邻交换，找到第一步可行走法则填 a/b2 并返回 1；
-   match_trigger_special —— 触发 pos 处特殊宝石，输出受影响格子并返回数量 */
+   match_trigger_special —— 交换时的特效触发判定：只有彩虹返回消除集，
+                            直线 / 炸弹返回 0（它们必须靠消除激活）。 */
 void match_scan(const board_t* b, match_result_t* out);   /* 扫哪里能消 */
 int  match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap);  /* 级联主循环 */
 int  match_find_hint(const board_t* b, cell_t* a, cell_t* b2);  /* 找一对能消的（提示用） */
-int  match_trigger_special(const board_t* b, cell_t pos, cellset_t* out);   /* 触发特殊宝石，返回要消的格子数 */
+int  match_trigger_special(const board_t* b, cell_t pos, cellset_t* out);   /* 交换触发，返回要消的格子数 */
 
 #endif
