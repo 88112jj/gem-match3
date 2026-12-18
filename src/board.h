@@ -15,7 +15,8 @@ typedef struct {
 } board_t;
 
 /* .h只声明对外函数，函数体写在board.c。
-   后续版本再添加初始化、下落等接口，本版没有空壳函数。 */
+   调用者传入棋盘和种子的地址，函数直接更新这两个变量。 */
+void board_init_random(board_t *b, unsigned *seed); /* 满盘，无横竖三连 */
 int board_in_bounds(int r, int c);
 int board_adjacent(cell_t a, cell_t b);
 

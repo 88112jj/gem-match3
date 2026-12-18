@@ -4,7 +4,7 @@
 /* static表示只供本文件使用，是演示工具，不是board模块接口。 */
 static void print_board(const board_t *b)
 {
-    const char symbols[] = ".RGYPB";
+    const char symbols[] = ".RGYPB+-|";
     for (int r = 0; r < BOARD_ROWS; ++r) {
         for (int c = 0; c < BOARD_COLS; ++c) {
             printf("%c ", symbols[b->grid[r][c]]);
@@ -51,9 +51,35 @@ static int swap_demo(void)
 int main(void)
 {
     int mode;
-    puts("v0.2: enter 1 for swap, 2 for gravity/refill/clone:");
+    puts("v0.3: enter 1 for swap, 2 for gravity/refill/clone, 3 for random start:");
     if (scanf("%d",&mode)!=1) return 1;
     if (mode==1) return swap_demo();
+    if (mode == 3) {
+        board_t start;
+        unsigned initial;
+        puts("Enter seed (0 to 999999999):");
+        char line[64];
+        int ch;
+        while ((ch = getchar()) != '\n' && ch != EOF) { } /* 跳过模式行剩余内容 */
+        if (!fgets(line, sizeof line, stdin)) return 1;
+        initial = 0;
+        int i = 0;
+        /* 最多九位，避免把超大数字读进 unsigned 后溢出。 */
+        while (i < 9 && line[i] >= '0' && line[i] <= '9') {
+            initial = initial * 10 + (line[i] - '0');
+            ++i;
+        }
+        if (i == 0 || (line[i] != '\n' && line[i] != '\0')) {
+            puts("INVALID SEED");
+            return 1;
+        }
+        /* 用副本继续生成随机数，保留原始种子方便复现这一盘。 */
+        unsigned state = initial;
+        board_init_random(&start, &state);
+        printf("START seed=%u\n", initial);
+        print_board(&start);
+        return 0;
+    }
     if (mode!=2) { puts("INVALID MODE"); return 1; }
     board_t board, backup;
     for(int r=0;r<8;++r) for(int c=0;c<8;++c)

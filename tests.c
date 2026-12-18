@@ -63,7 +63,7 @@ static void test_v02(void)
     assert(same_board(&b,&copy) && seed==other);
     assert(b.grid[7][0]==GEM_B);
     for(int r=0;r<8;++r) for(int c=0;c<8;++c)
-        assert(b.grid[r][c]>=GEM_R && b.grid[r][c]<GEM_KIND_NUM);
+        assert(b.grid[r][c]>=GEM_R && b.grid[r][c]<=GEM_NORMAL_COUNT);
     other=seed;
     assert(board_refill(&b,&seed)==0 && seed==other);
     assert(board_refill(&b,0)==-1 && same_board(&b,&copy));
@@ -79,6 +79,44 @@ static void test_v02(void)
     assert(board_gravity(&empty,out,64)==56);
     assert(board_gravity(&empty,out,64)==0);
     puts("PASS: capacity, clone independence, refill, seed replay, invalid inputs");
+}
+
+/* 从成品棋盘的每格往右、往下看，与生成时的检查方向相反。 */
+static void test_v03(void)
+{
+    board_t a, b;
+    for (unsigned i = 0; i < 1000; ++i) {
+        unsigned first = i, second = i;
+        board_init_random(&a, &first);
+        board_init_random(&b, &second);
+        assert(same_board(&a, &b) && first == second);
+        assert(first != i); /* 确认调用者的种子确实更新了 */
+        for (int r = 0; r < BOARD_ROWS; ++r) {
+            for (int c = 0; c < BOARD_COLS; ++c) {
+                gem_t x = a.grid[r][c];
+                assert(x > GEM_EMPTY && x <= GEM_NORMAL_COUNT);
+                if (c + 2 < BOARD_COLS)
+                    assert(x != a.grid[r][c+1] || x != a.grid[r][c+2]);
+                if (r + 2 < BOARD_ROWS)
+                    assert(x != a.grid[r+1][c] || x != a.grid[r+2][c]);
+            }
+        }
+    }
+    /* 补充只能生成普通宝石，棋盘上原有的特殊宝石仍应保留。 */
+    board_t holes = {0};
+    holes.grid[0][0] = GEM_CROSS;
+    unsigned refill_seed = 42;
+    assert(board_refill(&holes, &refill_seed) == 63);
+    assert(holes.grid[0][0] == GEM_CROSS);
+    for (int r = 0; r < BOARD_ROWS; ++r)
+        for (int c = 0; c < BOARD_COLS; ++c)
+            if (r != 0 || c != 0)
+                assert(holes.grid[r][c] >= GEM_R && holes.grid[r][c] <= GEM_NORMAL_COUNT);
+    unsigned state = 42;
+    board_init_random(0, &state);
+    board_init_random(&a, 0);
+    assert(state == 42 && same_board(&a, &b));
+    puts("PASS: 1000 starts, valid gems, no triples, repeatable seeds, null checks");
 }
 
 int main(void)
@@ -124,6 +162,7 @@ int main(void)
     board_swap(0,(cell_t){0,0},(cell_t){0,1});
     puts("PASS: invalid coordinates and null pointer");
     test_v02();
+    test_v03();
     puts("ALL TESTS PASSED");
     return 0;
 }

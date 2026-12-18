@@ -114,6 +114,42 @@ static unsigned next_random(unsigned *seed)
     return *seed;
 }
 
+/* 开局逐行填写，每一格只从不会形成三连的颜色中选。
+   整盘都会重写，所以调用前不用清空。任一指针为空时不操作。 */
+void board_init_random(board_t *b, unsigned *seed)
+{
+    if (b == 0 || seed == 0) return;
+
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            /* 每换一个格子，就重新收集能用的颜色。0 是空格，特殊宝石不能随机生成。 */
+            gem_t choices[GEM_NORMAL_COUNT];
+            int count = 0;
+            for (int k = 1; k <= GEM_NORMAL_COUNT; ++k) {
+                gem_t color = (gem_t)k;
+                /* c 从 0 开始。到第 3 列才有左边两格。
+                   && 从左向右判断，c < 2 时不会访问负下标。 */
+                if (c >= 2 && b->grid[r][c-1] == color &&
+                              b->grid[r][c-2] == color) {
+                    continue;  /* 跳过这个颜色，继续试下一个 k */
+                }
+                /* 上面两格也已经填好，竖着检查时只改变行号。 */
+                if (r >= 2 && b->grid[r-1][c] == color &&
+                              b->grid[r-2][c] == color) {
+                    continue;
+                }
+                choices[count] = color;
+                ++count;
+            }
+            /* 横、竖最多各排除一种，5 种里至少剩 3 种。
+               取随机数的高位再求余，得到 0 到 count-1 的数组下标。 */
+            unsigned index = (next_random(seed) >> 16) % count;
+            b->grid[r][c] = choices[index];
+        }
+    }
+}
+
+/* 消除后的补充可以触发下一轮连消，所以不使用开局的限制。 */
 int board_refill(board_t *b, unsigned *seed)
 {
     if (!board_values_valid(b) || seed == 0) return -1;
