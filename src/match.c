@@ -71,6 +71,13 @@ static void sync_fx_table(const board_t* b)
     }
 }
 
+/* 公开包装：只做 s_fx 与 grid 的对齐，不产生匹配/消除等其它副作用。
+   C 在无效交换换回、撤销等“棋盘回滚”场景后调用，避免留下幽灵特效。 */
+void match_sync(const board_t* b)
+{
+    if (b) sync_fx_table(b);
+}
+
 /* 特效强度：彩虹 > 炸弹 > 直线。同一格生成多种特效时取最强的。 */
 static int fx_rank(int k)
 {

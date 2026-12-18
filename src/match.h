@@ -138,6 +138,7 @@ int  queue_pop(queue_t* q, int* v);
    match_fx_color   —— 查询特效宝石的“原底色”（D 绘制时：颜色不变 + 叠金色荧光）。
    不调用也能工作：match_scan 会自动把旁路表与 grid 对齐。 */
 void match_reset(void);
+void match_sync(const board_t* b);   /* 让旁路特效表与棋盘对齐（C 在换回/撤销后调用） */
 int  match_fx_kind(cell_t p);
 gem_t match_fx_color(cell_t p);
 

@@ -172,6 +172,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         match_scan(&g->b, &probe);
         if (probe.cells.count == 0) {
             board_swap(&g->b, a, b);
+            match_sync(&g->b);        /* 棋盘换回后，特效旁路表也要回到原位 */
             g->moves_left++;
             undo_pop(&g->undo, g);        /* 栈也要退，否则撤销会多一步 */
             go(g, ST_WAIT);
@@ -294,6 +295,7 @@ int controller_undo(game_t *g)
 {
     if (g->state != ST_WAIT) return 0;
     if (!undo_pop(&g->undo, g)) return 0;
+    match_sync(&g->b);                /* 撤销后棋盘回到快照，旁路表同步对齐 */
     log_append(&g->log, EV_UNDO, "撤销一步", 0);
     return 1;
 }

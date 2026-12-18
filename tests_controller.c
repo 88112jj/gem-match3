@@ -419,6 +419,77 @@ int main(void)
         CHECK(match_fx_color((cell_t){ 1, 2 }) == GEM_R, "下落后保留原底色");
     }
 
+    printf("== 18. 无效交换与撤销后特效旁路表不残留 ==\n");
+    {
+        board_t init;
+        game_t g, g2;
+        cell_t a = { 0, 2 }, b = { 1, 2 }, sp = { 0, 2 };
+        turn_result_t tr;
+        unsigned use_seed = 41u;
+        int found = 0;
+
+        quiet_board(&init);
+        init.grid[0][0] = GEM_R; init.grid[0][1] = GEM_R;
+        init.grid[0][2] = GEM_G; init.grid[0][3] = GEM_R;
+        init.grid[1][2] = GEM_R;              /* 交换后第 0 行前 4 格 RRRR */
+
+        /* 找一个四连后特效没被后续级联吃掉的种子 */
+        for (unsigned seed = 41u; seed < 200u; ++seed) {
+            game_new_with_board(&g, 2, seed, &init);   /* 第 3 关目标分高，避免本轮直接通关 */
+            if (controller_attempt_swap(&g, a, b, &tr) == 1 &&
+                tr.status == STATUS_PLAYING &&
+                (int)g.b.grid[sp.r][sp.c] >= (int)GEM_CROSS &&
+                match_fx_kind(sp) == FX_ROW &&
+                match_fx_color(sp) == GEM_R) {
+                use_seed = seed;
+                found = 1;
+                break;
+            }
+        }
+        CHECK(found, "找到四连后特效留在棋盘上的局面");
+        CHECK(match_fx_kind(sp) == FX_ROW, "生成后类型是横");
+        CHECK(match_fx_color(sp) == GEM_R, "生成后底色是红");
+
+        if (found) {
+            /* 找一颗相邻普通宝石，且交换后不会形成消除 */
+            static const int dr[4] = { -1, 1, 0, 0 };
+            static const int dc[4] = {  0, 0,-1, 1 };
+            cell_t other = { -1, -1 };
+            for (int i = 0; i < 4 && other.r < 0; ++i) {
+                int nr = sp.r + dr[i], nc = sp.c + dc[i];
+                cell_t q;
+                board_t tmp;
+                match_result_t scan;
+                if (!board_in_bounds(nr, nc)) continue;
+                q = (cell_t){ nr, nc };
+                if ((int)g.b.grid[nr][nc] >= (int)GEM_CROSS) continue;
+                board_clone(&g.b, &tmp);
+                board_swap(&tmp, sp, q);
+                match_scan(&tmp, &scan);
+                if (scan.cells.count == 0) other = q;
+            }
+            CHECK(other.r >= 0, "找到相邻普通宝石用于无效交换");
+            if (other.r >= 0) {
+                turn_result_t bad;
+                CHECK(controller_attempt_swap(&g, sp, other, &bad) == 0,
+                      "特效与普通宝石的无效交换被换回");
+                CHECK(match_fx_kind(sp) == FX_ROW && match_fx_color(sp) == GEM_R,
+                      "换回后原格保留横特效和红底色");
+                CHECK(match_fx_kind(other) == FX_NONE,
+                      "换回后普通格不会变成幽灵特效");
+            }
+        }
+
+        /* 撤销掉一次四连，不应残留幽灵特效 */
+        game_new_with_board(&g2, 2, use_seed, &init);
+        CHECK(controller_attempt_swap(&g2, a, b, &tr) == 1, "重新做四连用于撤销");
+        CHECK(g2.state == ST_WAIT, "撤销前状态是 WAIT");
+        CHECK(g2.undo.sp > 0, "撤销栈非空");
+        CHECK(controller_undo(&g2) == 1, "撤销四连成功");
+        CHECK(g2.b.grid[0][2] == GEM_G, "撤销后 (0,2) 回到普通宝石");
+        CHECK(match_fx_kind((cell_t){ 0, 2 }) == FX_NONE, "撤销后没有幽灵横特效");
+    }
+
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
 }
