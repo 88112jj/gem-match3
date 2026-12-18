@@ -194,6 +194,80 @@ int main(void)
         if (fp) fclose(fp);
     }
 
+    printf("== 9. 特殊宝石：交换即触发 ==============\n");
+    {
+        board_t init; quiet_board(&init);
+        init.grid[3][3] = GEM_ROW;            /* 放一颗「横」在 (3,3) */
+        game_t g; game_new_with_board(&g, 0, 21u, &init);
+
+        cell_t a = {3, 3}, b = {3, 4};        /* 与右边相邻交换 → 触发 */
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+
+        CHECK(ok == 1 && tr.valid == 1, "交换特殊宝石不再被判为无效");
+        CHECK(tr.round_count >= 1, "触发产生了至少 1 轮");
+        CHECK(tr.rounds[0].cleared.count == BOARD_COLS, "「横」清了整行 8 格");
+        CHECK(tr.score_gained >= BOARD_COLS * 10, "触发有得分");
+        CHECK(g.moves_left == 19, "触发消耗 1 步");
+
+        int empty = 0;
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                if (g.b.grid[r][c] == GEM_EMPTY) empty++;
+        CHECK(empty == 0, "触发后棋盘无空格");
+    }
+
+    printf("== 10. 十字宝石：整行 + 整列 ============\n");
+    {
+        board_t init; quiet_board(&init);
+        init.grid[4][4] = GEM_CROSS;
+        game_t g; game_new_with_board(&g, 0, 22u, &init);
+
+        cell_t a = {4, 4}, b = {4, 5};
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+        CHECK(ok == 1 && tr.rounds[0].cleared.count == BOARD_ROWS + BOARD_COLS - 1,
+              "「十」清掉 8 + 8 - 1 = 15 格");
+        CHECK(g.state == ST_WAIT || g.state == ST_OVER, "状态合法");
+    }
+
+    printf("== 11. 竖向宝石：清整列 =================\n");
+    {
+        board_t init; quiet_board(&init);
+        init.grid[2][6] = GEM_COL;
+        game_t g; game_new_with_board(&g, 0, 23u, &init);
+
+        cell_t a = {2, 6}, b = {2, 5};
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+        CHECK(ok == 1 && tr.rounds[0].cleared.count == BOARD_ROWS, "「竖」清了整列 8 格");
+    }
+
+    printf("== 12. 五连仍会生成特殊宝石（功能保留）==\n");
+    {
+        board_t init; quiet_board(&init);
+        init.grid[0][0] = GEM_R; init.grid[0][1] = GEM_R; init.grid[0][2] = GEM_G;
+        init.grid[0][3] = GEM_R; init.grid[0][4] = GEM_R; init.grid[0][5] = GEM_B;
+        init.grid[0][6] = GEM_Y; init.grid[0][7] = GEM_P;
+        init.grid[1][2] = GEM_R;              /* (0,2)<->(1,2) 后第 0 行变 5 个 R */
+
+        match_result_t pre; match_scan(&init, &pre);
+        CHECK(pre.cells.count == 0, "摆盘本身没有三连");
+
+        game_t g; game_new_with_board(&g, 0, 24u, &init);
+        cell_t a = {0, 2}, b = {1, 2};
+        turn_result_t tr;
+        int ok = controller_attempt_swap(&g, a, b, &tr);
+        CHECK(ok == 1, "五连交换有效");
+        CHECK(tr.rounds[0].cleared.count == 4, "五连的第 5 格不消失、变身特殊宝石（清除数 = 4）");
+
+        int specials = 0;
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                if ((int)g.b.grid[r][c] >= (int)GEM_CROSS) specials++;
+        CHECK(specials >= 1, "棋盘上出现了特殊宝石");
+    }
+
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
 }

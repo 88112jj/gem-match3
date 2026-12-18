@@ -1,11 +1,11 @@
 #include <string.h>
 #include "match.h"
 
-/* 特殊宝石开关：v0.1 初版关闭。
+/* 特殊宝石开关：v0.3 起启用（C 已接入触发）。
    界面层还没有接入 match_trigger_special，开启会生成不会触发的“死子”，
    所以初版让 5 连按普通消除处理。第 15 周扩展项做好触发后改为 1。 */
 #ifndef MATCH_ENABLE_SPECIAL
-#define MATCH_ENABLE_SPECIAL 0
+#define MATCH_ENABLE_SPECIAL 1
 #endif
 
 /* ========== 环形队列：先进先出，满/空都要判断 ========== */

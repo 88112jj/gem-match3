@@ -67,6 +67,20 @@ static void set_msg(turn_result_t *out, const char *s)
     snprintf(out->message, sizeof out->message, "%s", s);
 }
 
+
+/* 把 src 集合里不在 dst 中的格子合并进 dst（位图去重） */
+static void cellset_merge(cellset_t *dst, const cellset_t *src)
+{
+    for (int i = 0; i < src->count; ++i) {
+        cell_t p = src->cells[i];
+        uint64_t bit = 1ULL << (p.r * BOARD_COLS + p.c);
+        if (!(dst->bits & bit)) {
+            dst->bits |= bit;
+            dst->cells[dst->count++] = p;
+        }
+    }
+}
+
 /* ============================================================
    计分：基础分由 B 给，C 只负责乘级联倍率
    ============================================================ */
@@ -146,23 +160,72 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
     go(g, ST_VALIDATE);
     go(g, ST_SCAN);
 
-    /* ---- ③ 试消：没匹配就换回去 ---- */
-    match_result_t probe;
-    match_scan(&g->b, &probe);
-    if (probe.cells.count == 0) {
-        board_swap(&g->b, a, b);
-        g->moves_left++;
-        undo_pop(&g->undo, g);        /* 栈也要退，否则撤销会多一步 */
-        go(g, ST_WAIT);
-        out->valid = 0;
-        set_msg(out, "这次交换没有形成消除");
-        log_append(&g->log, EV_INVALID, "无效交换，已恢复原状", 0);
-        return 0;
+    /* ---- ③ 特殊宝石：交换后，落点是特殊宝石就直接触发 ----
+       B 的 match_trigger_special 只负责算出“要清哪些格”（整行 / 整列 / 十字），
+       清格、下落、补充、计分由 C 在这里完成。 */
+    cellset_t blast;
+    memset(&blast, 0, sizeof blast);
+    int triggered = 0;
+    {
+        cell_t spots[2];
+        spots[0] = a;
+        spots[1] = b;
+        for (int k = 0; k < 2; ++k) {
+            gem_t here = g->b.grid[spots[k].r][spots[k].c];
+            if (here >= GEM_CROSS) {
+                cellset_t tmp;
+                if (match_trigger_special(&g->b, spots[k], &tmp) > 0) {
+                    cellset_merge(&blast, &tmp);
+                    triggered = 1;
+                }
+            }
+        }
     }
 
-    /* ---- ④ 级联：整体交给 B，C 只收每轮结果 ---- */
+    /* ---- ④ 试消：既没触发特殊宝石、也没有匹配 → 换回去 ---- */
+    if (!triggered) {
+        match_result_t probe;
+        match_scan(&g->b, &probe);
+        if (probe.cells.count == 0) {
+            board_swap(&g->b, a, b);
+            g->moves_left++;
+            undo_pop(&g->undo, g);        /* 栈也要退，否则撤销会多一步 */
+            go(g, ST_WAIT);
+            out->valid = 0;
+            set_msg(out, "这次交换没有形成消除");
+            log_append(&g->log, EV_INVALID, "无效交换，已恢复原状", 0);
+            return 0;
+        }
+    }
+
+    /* ---- ⑤ 消除 + 级联：级联循环仍由 B 的 match_resolve 完成 ---- */
     go(g, ST_CLEAR);
-    int n = match_resolve(&g->b, &g->seed, out->rounds, MAX_CASCADE);
+    int n = 0;
+    if (triggered) {
+        /* 第 1 轮：特殊宝石爆破（整行 / 整列 / 十字）。
+           注意：触发轮是 C 自己构造的 round_t，之后的级联才由 B 写入。 */
+        round_t *rd = &out->rounds[0];
+        fall_t falls[MAX_CELLS];
+        memset(rd, 0, sizeof *rd);
+        rd->index = 1;
+        rd->before = g->b;
+        rd->cleared = blast;
+        for (int i = 0; i < blast.count; ++i) {
+            cell_t p = blast.cells[i];
+            g->b.grid[p.r][p.c] = GEM_EMPTY;
+        }
+        rd->score = blast.count * 10;
+        board_gravity(&g->b, falls, MAX_CELLS);
+        board_refill(&g->b, &g->seed);
+        rd->after = g->b;
+        n = 1;
+    }
+    if (n < MAX_CASCADE) {
+        n += match_resolve(&g->b, &g->seed, out->rounds + n, MAX_CASCADE - n);
+    }
+    /* 触发轮后面的级联重新编号，倍率按 1,2,3… 连续计算 */
+    for (int i = 0; i < n; ++i) out->rounds[i].index = i + 1;
+
     out->valid = 1;
     out->round_count = n;
     out->max_cascade = n;
