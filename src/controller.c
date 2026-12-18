@@ -198,20 +198,22 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         }
         rd->score = blast.count * 10;
 
-        /* 记录“补充前”的空格：D 模块据此让新宝石从棋盘上方掉入 */
+        /* 把特殊触发轮的下落记录也补齐，和 B 模块 match_resolve 产出的轮次保持一致 */
+        int nfall = board_gravity(&g->b, falls, MAX_CELLS);
+        if (nfall > 0 && nfall <= MAX_CELLS) {
+            memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
+            rd->fall_count = nfall;
+        }
+
+        /* v0.5.1：refilled 必须在 board_gravity 之后统计。
+           之前写在 gravity 之前，把“会被下落宝石填上的格子”也算成了补充，
+           FALL 动画里整片格子都被当成“从上方掉入的新宝石”先不画 → 空白。 */
         rd->refilled = 0;
         for (int rr = 0; rr < BOARD_ROWS; ++rr) {
             for (int cc = 0; cc < BOARD_COLS; ++cc) {
                 if (g->b.grid[rr][cc] == GEM_EMPTY)
                     rd->refilled |= 1ULL << (rr * BOARD_COLS + cc);
             }
-        }
-
-        /* 把特殊触发轮的下落记录也补齐，和 B 模块 match_resolve 产出的轮次保持一致 */
-        int nfall = board_gravity(&g->b, falls, MAX_CELLS);
-        if (nfall > 0 && nfall <= MAX_CELLS) {
-            memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
-            rd->fall_count = nfall;
         }
         board_refill(&g->b, &g->seed);
         rd->after = g->b;
