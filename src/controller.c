@@ -73,6 +73,9 @@ void game_new_with_board(game_t *g, int level, unsigned seed, const board_t *ini
 {
     memset(g, 0, sizeof *g);
 
+    /* 重开 / 切关时清空 B 模块的特效旁路表，避免上一局特效残留到新局 */
+    match_reset();
+
     if (level < 0 || level >= LEVEL_COUNT) level = 0;
     const level_cfg_t *cfg = &LEVELS[level];
 
@@ -194,7 +197,22 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
             g->b.grid[p.r][p.c] = GEM_EMPTY;
         }
         rd->score = blast.count * 10;
-        board_gravity(&g->b, falls, MAX_CELLS);
+
+        /* 记录“补充前”的空格：D 模块据此让新宝石从棋盘上方掉入 */
+        rd->refilled = 0;
+        for (int rr = 0; rr < BOARD_ROWS; ++rr) {
+            for (int cc = 0; cc < BOARD_COLS; ++cc) {
+                if (g->b.grid[rr][cc] == GEM_EMPTY)
+                    rd->refilled |= 1ULL << (rr * BOARD_COLS + cc);
+            }
+        }
+
+        /* 把特殊触发轮的下落记录也补齐，和 B 模块 match_resolve 产出的轮次保持一致 */
+        int nfall = board_gravity(&g->b, falls, MAX_CELLS);
+        if (nfall > 0 && nfall <= MAX_CELLS) {
+            memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
+            rd->fall_count = nfall;
+        }
         board_refill(&g->b, &g->seed);
         rd->after = g->b;
         n = 1;
@@ -307,4 +325,83 @@ void controller_progress(const game_t *g, int *cur, int *need)
         *cur = g->collected;
         *need = g->target_count;
     }
+}
+
+/* ============================================================
+   存档 / 读档：演示用轻量文本格式，不保存撤销栈与日志
+   ============================================================ */
+int controller_save(const game_t *g, const char *path)
+{
+    if (!g || !path) return 0;
+    FILE *f = fopen(path, "w");
+    if (!f) return 0;
+
+    fprintf(f, "GEM3 1\n");
+    fprintf(f, "%d %d %d %d %d %d %d %d %u\n",
+            g->level, g->moves_left, g->score, (int)g->goal,
+            g->target_score, (int)g->target_gem, g->target_count,
+            g->collected, g->seed);
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            fprintf(f, "%d%c", (int)g->b.grid[r][c],
+                    (c + 1 == BOARD_COLS) ? '\n' : ' ');
+        }
+    }
+    fclose(f);
+    return 1;
+}
+
+int controller_load(game_t *g, const char *path)
+{
+    char tag[8];
+    unsigned ver = 0;
+    FILE *f;
+    game_t tmp;
+
+    if (!g || !path) return 0;
+    f = fopen(path, "r");
+    if (!f) return 0;
+
+    if (fscanf(f, "%7s %u", tag, &ver) != 2 || strcmp(tag, "GEM3") != 0 || ver != 1)
+        goto load_fail;
+
+    memset(&tmp, 0, sizeof tmp);
+    {
+        int goal = 0, target_gem = 0;
+        if (fscanf(f, "%d %d %d %d %d %d %d %d %u",
+                   &tmp.level, &tmp.moves_left, &tmp.score, &goal,
+                   &tmp.target_score, &target_gem, &tmp.target_count,
+                   &tmp.collected, &tmp.seed) != 9)
+            goto load_fail;
+        if (goal != GOAL_SCORE && goal != GOAL_COLLECT) goto load_fail;
+        if (target_gem < 0 || target_gem >= GEM_KIND_NUM) goto load_fail;
+        tmp.goal = (goal_kind_t)goal;
+        tmp.target_gem = (gem_t)target_gem;
+    }
+    if (tmp.level < 0 || tmp.level >= LEVEL_COUNT) goto load_fail;
+
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            int v;
+            if (fscanf(f, "%d", &v) != 1 || v < 0 || v >= GEM_KIND_NUM) goto load_fail;
+            tmp.b.grid[r][c] = (gem_t)v;
+        }
+    }
+    fclose(f);
+
+    tmp.state = ST_WAIT;
+    undo_init(&tmp.undo);
+    log_clear(&tmp.log);
+    match_reset();
+    *g = tmp;
+    log_append(&g->log, EV_SYSTEM, "读档成功", 0);
+    {
+        match_result_t sync;
+        match_scan(&g->b, &sync);   /* 让 B 的特效旁路表与读回的棋盘对齐 */
+    }
+    return 1;
+
+load_fail:
+    fclose(f);
+    return 0;
 }

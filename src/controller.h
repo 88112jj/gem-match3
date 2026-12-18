@@ -79,6 +79,8 @@ int  controller_undo(game_t *g);
 int  controller_can_undo(const game_t *g);
 int  controller_hint(const game_t *g, cell_t *a, cell_t *b);
 void controller_progress(const game_t *g, int *cur, int *need);
+int  controller_save(const game_t *g, const char *path);
+int  controller_load(game_t *g, const char *path);
 
 /* 计分：基础分来自 B 的 rd->score，C 负责乘级联倍率（上限 5 倍） */
 int  score_for_round(const round_t *rd, int cascade_no);

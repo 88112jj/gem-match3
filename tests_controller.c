@@ -194,53 +194,52 @@ int main(void)
         if (fp) fclose(fp);
     }
 
-    printf("== 9. 特殊宝石：交换即触发 ==============\n");
+    printf("== 9. 特殊宝石：直线宝石不再交换即触发 ==\n");
     {
         board_t init; quiet_board(&init);
         init.grid[3][3] = GEM_ROW;            /* 放一颗「横」在 (3,3) */
         game_t g; game_new_with_board(&g, 0, 21u, &init);
+        board_t before = g.b;
+        int moves = g.moves_left;
 
-        cell_t a = {3, 3}, b = {3, 4};        /* 与右边相邻交换 → 触发 */
+        cell_t a = {3, 3}, b = {3, 4};        /* 单纯交换不形成匹配 */
         turn_result_t tr;
         int ok = controller_attempt_swap(&g, a, b, &tr);
 
-        CHECK(ok == 1 && tr.valid == 1, "交换特殊宝石不再被判为无效");
-        CHECK(tr.round_count >= 1, "触发产生了至少 1 轮");
-        CHECK(tr.rounds[0].cleared.count == BOARD_COLS, "「横」清了整行 8 格");
-        CHECK(tr.score_gained >= BOARD_COLS * 10, "触发有得分");
-        CHECK(g.moves_left == 19, "触发消耗 1 步");
-
-        int empty = 0;
-        for (int r = 0; r < BOARD_ROWS; ++r)
-            for (int c = 0; c < BOARD_COLS; ++c)
-                if (g.b.grid[r][c] == GEM_EMPTY) empty++;
-        CHECK(empty == 0, "触发后棋盘无空格");
+        CHECK(ok == 0 && tr.valid == 0, "直线宝石单独交换不触发");
+        CHECK(tr.round_count == 0, "没有产生消除轮次");
+        CHECK(same_board(&g.b, &before), "棋盘恢复原状");
+        CHECK(g.moves_left == moves, "不消耗步数");
+        CHECK(g.state == ST_WAIT, "状态回到 WAIT");
     }
 
-    printf("== 10. 十字宝石：整行 + 整列 ============\n");
+    printf("== 10. 炸弹宝石：不再交换即触发 ==========\n");
     {
         board_t init; quiet_board(&init);
         init.grid[4][4] = GEM_CROSS;
         game_t g; game_new_with_board(&g, 0, 22u, &init);
+        board_t before = g.b;
 
         cell_t a = {4, 4}, b = {4, 5};
         turn_result_t tr;
         int ok = controller_attempt_swap(&g, a, b, &tr);
-        CHECK(ok == 1 && tr.rounds[0].cleared.count == BOARD_ROWS + BOARD_COLS - 1,
-              "「十」清掉 8 + 8 - 1 = 15 格");
+        CHECK(ok == 0 && tr.valid == 0, "炸弹单独交换不触发");
+        CHECK(same_board(&g.b, &before), "棋盘恢复原状");
         CHECK(g.state == ST_WAIT || g.state == ST_OVER, "状态合法");
     }
 
-    printf("== 11. 竖向宝石：清整列 =================\n");
+    printf("== 11. 竖向宝石：不再交换即触发 ========\n");
     {
         board_t init; quiet_board(&init);
         init.grid[2][6] = GEM_COL;
         game_t g; game_new_with_board(&g, 0, 23u, &init);
+        board_t before = g.b;
 
         cell_t a = {2, 6}, b = {2, 5};
         turn_result_t tr;
         int ok = controller_attempt_swap(&g, a, b, &tr);
-        CHECK(ok == 1 && tr.rounds[0].cleared.count == BOARD_ROWS, "「竖」清了整列 8 格");
+        CHECK(ok == 0 && tr.valid == 0, "竖特效单独交换不触发");
+        CHECK(same_board(&g.b, &before), "棋盘恢复原状");
     }
 
     printf("== 12. 五连仍会生成特殊宝石（功能保留）==\n");
@@ -285,11 +284,28 @@ int main(void)
         CHECK(ok == 1, "四连交换有效");
         CHECK(tr.rounds[0].cleared.count == 3, "四连：3 格消失，第 4 格变身（清除数 = 3）");
 
-        int specials = 0;
-        for (int r = 0; r < BOARD_ROWS; ++r)
-            for (int c = 0; c < BOARD_COLS; ++c)
-                if ((int)g.b.grid[r][c] >= (int)GEM_CROSS) specials++;
-        CHECK(specials >= 1, "四连生成了特殊宝石");
+        CHECK(tr.round_count >= 1 &&
+              (int)tr.rounds[0].after.grid[0][2] >= (int)GEM_CROSS,
+              "四连生成特殊宝石，并在本轮结束后留在棋盘");
+    }
+
+    printf("== 14. 存档 / 读档 ======================\n");
+    {
+        board_t init; quiet_board(&init);
+        game_t g, loaded;
+        game_new_with_board(&g, 1, 99u, &init);
+        g.score = 123;
+        g.moves_left = 7;
+
+        CHECK(controller_save(&g, "test_save.txt"), "进度写入成功");
+        game_new(&loaded, 0, 1u);
+        CHECK(controller_load(&loaded, "test_save.txt"), "进度读取成功");
+        CHECK(same_board(&g.b, &loaded.b), "读回棋盘逐格一致");
+        CHECK(g.score == loaded.score && g.moves_left == loaded.moves_left,
+              "分数与剩余步数一致");
+        CHECK(g.seed == loaded.seed && g.goal == loaded.goal && g.level == loaded.level,
+              "种子、目标与关卡一致");
+        CHECK(remove("test_save.txt") == 0, "测试存档已清理");
     }
 
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
