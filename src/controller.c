@@ -73,6 +73,9 @@ void game_new_with_board(game_t *g, int level, unsigned seed, const board_t *ini
 {
     memset(g, 0, sizeof *g);
 
+    /* 重开 / 切关时清空 B 模块的特效旁路表，避免上一局特效残留到新局 */
+    match_reset();
+
     if (level < 0 || level >= LEVEL_COUNT) level = 0;
     const level_cfg_t *cfg = &LEVELS[level];
 
@@ -194,7 +197,22 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
             g->b.grid[p.r][p.c] = GEM_EMPTY;
         }
         rd->score = blast.count * 10;
-        board_gravity(&g->b, falls, MAX_CELLS);
+
+        /* 记录“补充前”的空格：D 模块据此让新宝石从棋盘上方掉入 */
+        rd->refilled = 0;
+        for (int rr = 0; rr < BOARD_ROWS; ++rr) {
+            for (int cc = 0; cc < BOARD_COLS; ++cc) {
+                if (g->b.grid[rr][cc] == GEM_EMPTY)
+                    rd->refilled |= 1ULL << (rr * BOARD_COLS + cc);
+            }
+        }
+
+        /* 把特殊触发轮的下落记录也补齐，和 B 模块 match_resolve 产出的轮次保持一致 */
+        int nfall = board_gravity(&g->b, falls, MAX_CELLS);
+        if (nfall > 0 && nfall <= MAX_CELLS) {
+            memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
+            rd->fall_count = nfall;
+        }
         board_refill(&g->b, &g->seed);
         rd->after = g->b;
         n = 1;
