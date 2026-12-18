@@ -40,8 +40,8 @@ build_game.bat
 :: 回合 / 计分 / 撤销 / 日志（C 模块）—— 14 组 63 条断言
 build_controller.bat
 
-:: 棋盘（A 模块）—— 8 组（需要 gcc/g++ 或自行用 cl 编译 tests.c + src/board.c）
-gcc -std=c11 -Wall -Wextra -Isrc tests.c src/board.c -o a_tests.exe
+:: 棋盘（A 模块）—— 8 组（需要 gcc/g++ 或自行用 cl 编译 tests.c + src/board.c + src/match.c + src/graph.c）
+gcc -std=c11 -Wall -Wextra -Isrc tests.c src/board.c src/match.c src/graph.c -o a_tests.exe
 a_tests.exe
 ```
 

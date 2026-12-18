@@ -150,6 +150,16 @@ static void test_v04(void)
     board_shuffle(0, &seed);
     board_shuffle(&dead, 0);
     assert(!board_has_move(0) && same_board(&dead, &before));
+    /* 同一张错色死局，左上角放直线或炸弹都不能直接触发。
+       右下角的直线则存在通配符三连走法，不能一律判为无解。 */
+    for (int kind = GEM_CROSS; kind <= GEM_COL; ++kind) {
+        board_t fx = dead;
+        fx.grid[0][0] = (gem_t)kind;
+        assert(!board_has_move(&fx));
+        unsigned state = 42;
+        board_shuffle(&fx, &state);
+        assert(board_has_move(&fx) && fx.grid[0][0] == (gem_t)kind);
+    }
     dead.grid[7][7] = GEM_ROW;
     assert(board_has_move(&dead));
     dead.grid[7][7] = GEM_EMPTY;
