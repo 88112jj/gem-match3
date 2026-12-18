@@ -312,20 +312,22 @@ int controller_hint(const game_t *g, cell_t *a, cell_t *b)
        B 的 match_find_hint 覆盖普通三连（含通配符），先问它。 */
     if (match_find_hint(&g->b, a, b)) return 1;
 
-    /* 它看不到的只剩一种：彩虹 + 相邻普通宝石的交换触发 */
+    /* 它看不到的只剩一种：彩虹 + 相邻普通宝石的交换触发。
+       v0.5：B 的 match_trigger_special 需要传入“被交换的伙伴颜色”，
+       这里拿相邻普通宝石的颜色当 partner_color；只有彩虹会返回 > 0。 */
     for (int r = 0; r < BOARD_ROWS; ++r) {
         for (int c = 0; c < BOARD_COLS; ++c) {
             if ((int)g->b.grid[r][c] < (int)GEM_CROSS) continue;
             cell_t p = { r, c };
-            cellset_t tmp;
-            if (match_trigger_special(&g->b, p, &tmp) <= 0) continue;  /* 不是可交换触发的彩虹 */
             static const int dr[4] = { -1, 1, 0, 0 };
             static const int dc[4] = { 0, 0, -1, 1 };
             for (int k = 0; k < 4; ++k) {
                 int nr = r + dr[k], nc = c + dc[k];
                 if (nr < 0 || nr >= BOARD_ROWS || nc < 0 || nc >= BOARD_COLS) continue;
                 gem_t nb = g->b.grid[nr][nc];
-                if (nb > GEM_EMPTY && nb < GEM_CROSS) {
+                if (nb <= GEM_EMPTY || nb >= GEM_CROSS) continue;
+                cellset_t tmp;
+                if (match_trigger_special(&g->b, p, nb, &tmp) > 0) {
                     *a = p;
                     *b = (cell_t){ nr, nc };
                     return 1;
