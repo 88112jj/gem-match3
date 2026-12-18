@@ -49,6 +49,17 @@ typedef struct {
     char             message[64];
 } turn_result_t;
 
+/* ---------- 本局结果（给结算界面 / meta 评级用） ---------- */
+typedef struct {
+    int level;          /* 第几关 */
+    int score;          /* 最终得分 */
+    int moves_left;     /* 剩余步数 */
+    int moves_total;    /* 本关总步数（来自关卡表） */
+    int win;            /* 1 = 已达标过关 */
+    int collected;      /* 收集类关卡：已收集数 */
+    int target_count;   /* 收集类关卡：目标数 */
+} level_result_t;
+
 /* ---------- 关卡 ---------- */
 typedef enum { GOAL_SCORE = 0, GOAL_COLLECT } goal_kind_t;
 
@@ -79,6 +90,7 @@ int  controller_undo(game_t *g);
 int  controller_can_undo(const game_t *g);
 int  controller_hint(const game_t *g, cell_t *a, cell_t *b);
 void controller_progress(const game_t *g, int *cur, int *need);
+void controller_result(const game_t *g, level_result_t *out);
 int  controller_save(const game_t *g, const char *path);
 int  controller_load(game_t *g, const char *path);
 

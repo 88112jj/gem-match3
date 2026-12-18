@@ -427,3 +427,23 @@ load_fail:
     fclose(f);
     return 0;
 }
+
+/* ============================================================
+   本局结果打包：结算界面拿它去评级 / 发小红果
+   ============================================================ */
+void controller_result(const game_t *g, level_result_t *out)
+{
+    if (g == 0 || out == 0) return;
+
+    memset(out, 0, sizeof *out);
+    out->level = g->level;
+    out->score = g->score;
+    out->moves_left = g->moves_left;
+    out->moves_total = (g->level >= 0 && g->level < LEVEL_COUNT) ? LEVELS[g->level].moves : 0;
+
+    int cur = 0, need = 0;
+    controller_progress(g, &cur, &need);
+    out->win = (need > 0 && cur >= need) ? 1 : 0;
+    out->collected = g->collected;
+    out->target_count = g->target_count;
+}
