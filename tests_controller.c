@@ -397,6 +397,28 @@ int main(void)
               "纵段开头的特效宝石也算进三连");
     }
 
+    printf("== 17. 特殊宝石下落后保留类型和底色 ==\n");
+    {
+        board_t b;
+        unsigned seed = 1u;
+        round_t rounds[MAX_CASCADE];
+
+        quiet_board(&b);
+        for (int c = 0; c < 5; ++c) b.grid[0][c] = GEM_R;  /* 五连生成彩虹 */
+        b.grid[0][5] = GEM_G;                              /* 截断，避免六连 */
+        b.grid[1][0] = GEM_P;                              /* 截断下一行三连 */
+        b.grid[1][1] = GEM_G;
+        b.grid[1][2] = GEM_G;                              /* 彩虹正下方同轮消除 */
+        b.grid[1][3] = GEM_G;
+
+        match_reset();
+        CHECK(match_resolve(&b, &seed, rounds, 1) == 1, "同轮生成彩虹并发生下落");
+        CHECK(b.grid[1][2] == GEM_CROSS, "彩虹从 (0,2) 下落到 (1,2)");
+        CHECK(match_fx_kind((cell_t){ 1, 2 }) == FX_RAINBOW,
+              "下落后仍是彩虹，没有被兜底成炸弹");
+        CHECK(match_fx_color((cell_t){ 1, 2 }) == GEM_R, "下落后保留原底色");
+    }
+
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
 }

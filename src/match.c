@@ -416,6 +416,13 @@ int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
             for (int id = 0; id < MAX_CELLS; ++id) {
                 int r = id / BOARD_COLS, c = id % BOARD_COLS;
                 int dest = id;
+
+                /* 只搬运真正带着特效的源格。
+                   若把空表项也写进 moved，晚于源 id 被遍历到的目标格
+                   （例如彩虹从 (0,2) 掉到 (1,2)）会被重新清零，
+                   之后 GEM_CROSS 只能兜底成炸弹，彩虹类型和底色都丢失。 */
+                if (s_fx[r][c].kind == FX_NONE) continue;
+
                 for (int i = 0; i < nfall; ++i) {
                     if (falls[i].from.r == r && falls[i].from.c == c) {
                         dest = falls[i].to.r * BOARD_COLS + falls[i].to.c;
