@@ -146,10 +146,12 @@ gem_t match_fx_color(cell_t p);
    match_resolve  —— 级联主循环，返回实际发生的轮数（写入 rounds[0..n-1]）；
    match_find_hint—— 穷举相邻交换，找到第一步可行走法则填 a/b2 并返回 1；
    match_trigger_special —— 交换时的特效触发判定：只有彩虹返回消除集，
-                            直线 / 炸弹返回 0（它们必须靠消除激活）。 */
+                            直线 / 炸弹返回 0（它们必须靠消除激活）。
+                            partner_color 必须由调用方传入“交换的另一颗宝石颜色”，
+                            B 不再从四邻猜测，避免消错颜色。 */
 void match_scan(const board_t* b, match_result_t* out);   /* 扫哪里能消 */
 int  match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap);  /* 级联主循环 */
 int  match_find_hint(const board_t* b, cell_t* a, cell_t* b2);  /* 找一对能消的（提示用） */
-int  match_trigger_special(const board_t* b, cell_t pos, cellset_t* out);   /* 交换触发，返回要消的格子数 */
+int  match_trigger_special(const board_t* b, cell_t pos, gem_t partner_color, cellset_t* out); /* 交换触发，返回要消的格子数 */
 
 #endif
