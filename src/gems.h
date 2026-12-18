@@ -11,6 +11,9 @@ typedef enum {
     GEM_Y,
     GEM_P,
     GEM_B,
+    GEM_CROSS,
+    GEM_ROW,
+    GEM_COL,
     GEM_KIND_NUM
 } gem_t;
 

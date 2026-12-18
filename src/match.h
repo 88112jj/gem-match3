@@ -1,6 +1,8 @@
 #ifndef MATCH_H
 #define MATCH_H
 
+#include <stdint.h>
+
 #include "board.h"   /* A 提供：board_t / cell_t / gem_t / BOARD_ROWS / BOARD_COLS / fall_t */
 
 #define MAX_CELLS   (BOARD_ROWS * BOARD_COLS)   /* 64 格 */

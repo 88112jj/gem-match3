@@ -53,3 +53,8 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+session_log.txt
+*.obj
+*.pdb
+
