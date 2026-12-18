@@ -13,7 +13,7 @@
      · 商店：静态表 SHOP_ITEMS + shop_can_buy / shop_buy / shop_use_item
    ============================================================ */
 
-#define MAX_LEVELS      8
+#define MAX_LEVELS      10
 #define META_MAX_STARS  3
 #define SHOP_ITEM_KINDS 3
 
