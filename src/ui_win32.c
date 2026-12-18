@@ -8,7 +8,7 @@
    ui_win32.c —— D 模块 v0.5
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    动画：交换滑动、消除闪烁、下落/补位、坠地抖动
-   特效：普通底色不变，叠加金色萤光与特效字形
+   特效：普通宝石保留底色；直线用抖动箭头，炸弹用上浮的全身金光，不写特效字
    ============================================================ */
 
 #define WIN_W 980
@@ -21,7 +21,7 @@
 #define TIMER_ANIM 1
 #define SWAP_MS   140
 #define CLEAR_MS  240
-#define FALL_MS   280
+#define FALL_MS   420
 
 static HWND g_hwnd = NULL;
 static game_t g;
@@ -33,6 +33,7 @@ static wchar_t g_msg[160] = L"点击两颗相邻的宝石交换";
 static HFONT g_fTitle, g_fBig, g_fMid, g_fSmall;
 static HFONT g_fLetter, g_fFx;
 static HBRUSH g_brGem[GEM_KIND_NUM];
+static HBRUSH g_brGemTrail[GEM_KIND_NUM];   /* 下落拖影用的浅色宝石笔刷 */
 static HBRUSH g_brBg, g_brPanel;
 
 static const COLORREF GEM_COLOR[GEM_KIND_NUM] = {
@@ -155,20 +156,9 @@ static void gem_visual(cell_t p, gem_t marker, gem_t *base, fx_kind_t *fx, const
     *fx = (fx_kind_t)k;
     *base = marker;
 
-    if (k == FX_ROW) {
-        *glyph = L"横";
-    } else if (k == FX_COL) {
-        *glyph = L"竖";
-    } else if (k == FX_RAINBOW) {
-        *glyph = L"彩";
-    } else if (k == FX_BOMB) {
-        *glyph = L"炸";
-    } else if (marker == GEM_ROW) {
-        *glyph = L"横";
-    } else if (marker == GEM_COL) {
-        *glyph = L"竖";
-    } else if (marker == GEM_CROSS) {
-        *glyph = L"特";
+    /* 特殊宝石不写字：横/竖靠抖动箭头，炸弹靠全身金光，彩虹靠彩环。 */
+    if (k > FX_NONE || marker >= GEM_CROSS) {
+        *glyph = L"";
     } else {
         *glyph = GEM_GLYPH[(marker >= 0 && marker < GEM_KIND_NUM) ? marker : GEM_EMPTY];
     }
@@ -198,6 +188,163 @@ static void draw_gold_glow(HDC hdc, int x, int y, int inset)
     DeleteObject(p1);
 }
 
+static int fx_wobble(int period_ms, int range)
+{
+    int t = (int)(GetTickCount() % (DWORD)period_ms);
+    int half = period_ms / 2;
+    if (t < half) return -range + (2 * range * t / half);
+    return range - (2 * range * (t - half) / half);
+}
+
+static void chevron_path_h(HDC hdc, int left, int right, int cy, int arm)
+{
+    MoveToEx(hdc, left + arm, cy - arm, NULL);
+    LineTo(hdc, left, cy);
+    LineTo(hdc, left + arm, cy + arm);
+    MoveToEx(hdc, right - arm, cy - arm, NULL);
+    LineTo(hdc, right, cy);
+    LineTo(hdc, right - arm, cy + arm);
+}
+
+static void chevron_path_v(HDC hdc, int cx, int top, int bottom, int arm)
+{
+    MoveToEx(hdc, cx - arm, top + arm, NULL);
+    LineTo(hdc, cx, top);
+    LineTo(hdc, cx + arm, top + arm);
+    MoveToEx(hdc, cx - arm, bottom - arm, NULL);
+    LineTo(hdc, cx, bottom);
+    LineTo(hdc, cx + arm, bottom - arm);
+}
+
+static void draw_fx_chevrons(HDC hdc, int x, int y, int inset, int horizontal)
+{
+    HPEN glow = CreatePen(PS_SOLID, 6, RGB(40, 150, 220));
+    HPEN lit  = CreatePen(PS_SOLID, 2, RGB(235, 255, 255));
+    HGDIOBJ oldPen = SelectObject(hdc, glow);
+    int dx = fx_wobble(360, 4);
+    int dy = fx_wobble(360, 4);
+
+    if (horizontal) {
+        int cy = y + CELL / 2;
+        int left  = x + inset - 2 + dx;
+        int right = x + CELL - inset + 2 + dx;
+        chevron_path_h(hdc, left, right, cy, 10);
+        SelectObject(hdc, lit);
+        chevron_path_h(hdc, left, right, cy, 10);
+    } else {
+        int cx = x + CELL / 2;
+        int top    = y + inset - 2 + dy;
+        int bottom = y + CELL - inset + 2 + dy;
+        chevron_path_v(hdc, cx, top, bottom, 10);
+        SelectObject(hdc, lit);
+        chevron_path_v(hdc, cx, top, bottom, 10);
+    }
+
+    SelectObject(hdc, oldPen);
+    DeleteObject(lit);
+    DeleteObject(glow);
+}
+
+static COLORREF gold_fade(int t)
+{
+    if (t < 0) t = 0;
+    if (t > 100) t = 100;
+    return RGB(255, 210 + 40 * t / 100, 90 + 150 * t / 100);
+}
+
+static void draw_bomb_glow(HDC hdc, int x, int y, int inset)
+{
+    /* 从底部上冒的金点 */
+    static const int MX[10] = {
+        -20, -10,  -4,   6,  16,  22, -16,  -6,   4,  14
+    };
+    static const int MY[10] = {
+         12,  20,  26,  16,  22,  28,  14,  24,  18,  26
+    };
+    const int CYCLE = 1200;
+    DWORD now = GetTickCount();
+    int phase = (int)(now % CYCLE);
+    int phase2 = (phase + CYCLE / 2) % CYCLE;
+    int lift1 = phase  * 8 / CYCLE;
+    int lift2 = phase2 * 8 / CYCLE;
+    int cx = x + CELL / 2;
+    int cy = y + CELL / 2;
+    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    HPEN halo1 = CreatePen(PS_SOLID, 1, gold_fade(phase  * 100 / CYCLE));
+    HPEN halo2 = CreatePen(PS_SOLID, 1, gold_fade(phase2 * 100 / CYCLE));
+    HPEN edge1 = CreatePen(PS_SOLID, 1, RGB(255, 232, 150));
+    HPEN edge2 = CreatePen(PS_SOLID, 2, RGB(255, 246, 200));
+    HPEN edge3 = CreatePen(PS_SOLID, 1, RGB(255, 255, 240));
+    HBRUSH spark = CreateSolidBrush(RGB(255, 246, 150));
+    HBRUSH mist  = CreateSolidBrush(RGB(255, 252, 220));
+    HGDIOBJ oldPen = SelectObject(hdc, halo2);
+
+    /* 很淡的两层光环向上飘；边框改成细的浅金/近白描边，不再用粗黄实线。 */
+    RoundRect(hdc, x + inset - 7 - lift2 / 3, y + inset - 8 - lift2,
+              x + CELL - inset + 7 + lift2 / 3, y + CELL - inset + 8 - lift2,
+              21, 21);
+    SelectObject(hdc, halo1);
+    RoundRect(hdc, x + inset - 5 - lift1 / 3, y + inset - 6 - lift1,
+              x + CELL - inset + 5 + lift1 / 3, y + CELL - inset + 6 - lift1,
+              19, 19);
+
+    SelectObject(hdc, edge1);
+    RoundRect(hdc, x + inset - 4, y + inset - 4,
+              x + CELL - inset + 4, y + CELL - inset + 4, 18, 18);
+    SelectObject(hdc, edge2);
+    RoundRect(hdc, x + inset, y + inset,
+              x + CELL - inset, y + CELL - inset, 15, 15);
+    SelectObject(hdc, edge3);
+    RoundRect(hdc, x + inset + 3, y + inset + 3,
+              x + CELL - inset - 3, y + CELL - inset - 3, 12, 12);
+
+    /* 金光点从宝石底部冒出：起步慢、越往上越快，越往上越小越淡。 */
+    SelectObject(hdc, GetStockObject(NULL_PEN));
+    for (int i = 0; i < 10; ++i) {
+        int p = (phase + i * 117) % CYCLE;
+        int rise = p * p * 48 / (CYCLE * CYCLE);
+        int sx = cx + MX[i];
+        int sy = cy + MY[i] - rise;
+        int rad = 3 - rise / 18;
+        if (rad < 1) rad = 1;
+        SelectObject(hdc, (rise > 18) ? mist : spark);
+        Ellipse(hdc, sx - rad, sy - rad, sx + rad, sy + rad);
+    }
+
+    SelectObject(hdc, oldPen);
+    SelectObject(hdc, oldBrush);
+    DeleteObject(mist);
+    DeleteObject(spark);
+    DeleteObject(edge3);
+    DeleteObject(edge2);
+    DeleteObject(edge1);
+    DeleteObject(halo2);
+    DeleteObject(halo1);
+}
+
+static void draw_rainbow_glow(HDC hdc, int x, int y, int inset)
+{
+    static const COLORREF C[5] = {
+        RGB(235,  70,  70), RGB(255, 170,  40), RGB(250, 230,  70),
+        RGB( 70, 200, 120), RGB( 70, 150, 235)
+    };
+    HPEN pens[5];
+    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+
+    for (int i = 0; i < 5; ++i) {
+        pens[i] = CreatePen(PS_SOLID, 3, C[i]);
+        SelectObject(hdc, pens[i]);
+        RoundRect(hdc, x + inset - 4 + i, y + inset - 4 + i,
+                  x + CELL - inset + 4 - i, y + CELL - inset + 4 - i,
+                  18 - i, 18 - i);
+    }
+
+    SelectObject(hdc, oldPen);
+    SelectObject(hdc, oldBrush);
+    for (int i = 0; i < 5; ++i) DeleteObject(pens[i]);
+}
+
 static void draw_gem_at(HDC hdc, cell_t pos, gem_t marker, int x, int y,
                         int shrink, int force_glow)
 {
@@ -221,7 +368,20 @@ static void draw_gem_at(HDC hdc, cell_t pos, gem_t marker, int x, int y,
                     CELL - 2 * inset, CELL - 2 * inset, br);
 
     if (fx != FX_NONE || marker >= GEM_CROSS || force_glow) {
-        draw_gold_glow(hdc, x, y, inset);
+        int row_fx  = (fx == FX_ROW) || (fx == FX_NONE && marker == GEM_ROW);
+        int col_fx  = (fx == FX_COL) || (fx == FX_NONE && marker == GEM_COL);
+        int bomb_fx = (fx == FX_BOMB) || (fx == FX_NONE && marker == GEM_CROSS);
+
+        if (force_glow) {
+            draw_gold_glow(hdc, x, y, inset);
+        } else if (bomb_fx) {
+            draw_bomb_glow(hdc, x, y, inset);
+        } else if (fx == FX_RAINBOW) {
+            draw_rainbow_glow(hdc, x, y, inset);
+        }
+
+        if (row_fx)      draw_fx_chevrons(hdc, x, y, inset, 1);
+        else if (col_fx) draw_fx_chevrons(hdc, x, y, inset, 0);
         SelectObject(hdc, g_fFx);
     } else {
         SelectObject(hdc, g_fLetter);
@@ -229,12 +389,43 @@ static void draw_gem_at(HDC hdc, cell_t pos, gem_t marker, int x, int y,
 
     if (shrink < 18) {
         COLORREF tc = (base == GEM_Y) ? RGB(80, 55, 0) : RGB(255, 255, 255);
-        if (fx != FX_NONE || marker >= GEM_CROSS || force_glow)
-            tc = RGB(255, 240, 120);
+        if (force_glow) tc = RGB(255, 240, 120);
         draw_text(hdc, glyph, x, y, CELL, CELL,
-                  (fx != FX_NONE || marker >= GEM_CROSS || force_glow) ? g_fFx : g_fLetter,
+                  force_glow ? g_fFx : g_fLetter,
                   tc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
+}
+
+static COLORREF gem_trail_color(COLORREF c)
+{
+    int r = GetRValue(c);
+    int g = GetGValue(c);
+    int b = GetBValue(c);
+    return RGB(r + (255 - r) * 55 / 100,
+               g + (255 - g) * 55 / 100,
+               b + (255 - b) * 55 / 100);
+}
+
+static void draw_fall_trail(HDC hdc, cell_t pos, gem_t marker,
+                            int x, int y, int level)
+{
+    gem_t base;
+    fx_kind_t fx;
+    const wchar_t *glyph;
+    int idx, inset;
+    HGDIOBJ oldPen, oldBrush;
+
+    gem_visual(pos, marker, &base, &fx, &glyph);
+    idx = (base >= 0 && base < GEM_KIND_NUM) ? base : GEM_EMPTY;
+    inset = PAD + 10 + level * 5;
+    if (inset > CELL / 2 - 6) inset = CELL / 2 - 6;
+
+    oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+    oldBrush = SelectObject(hdc, g_brGemTrail[idx]);
+    RoundRect(hdc, x + inset, y + inset,
+              x + CELL - inset, y + CELL - inset, 12, 12);
+    SelectObject(hdc, oldBrush);
+    SelectObject(hdc, oldPen);
 }
 
 static void draw_board(HDC hdc, const board_t *b,
@@ -342,7 +533,9 @@ static void draw_current_board(HDC hdc)
     } else if (g_anim.kind == ANIM_FALL) {
         round_t *rd = &g_anim.tr.rounds[g_anim.round];
         int p = phase_percent(FALL_MS);
-        int move_pct = (p <= 82) ? ease100(p * 100 / 82) : 100;
+        int travel = (p <= 82) ? p * 100 / 82 : 100;
+        int move_pct = travel * travel / 100;   /* 重力加速：越落越快 */
+        int show_trail = (p < 82 && move_pct > 4);
 
         for (int i = 0; i < rd->fall_count && i < MAX_CELLS; ++i) {
             cell_t to = rd->falls[i].to;
@@ -371,6 +564,11 @@ static void draw_current_board(HDC hdc)
             cell_to_xy(to.r, to.c, &tx, &ty);
             dx = lerp_int(fx, tx, move_pct);
             dy = lerp_int(fy, ty, move_pct);
+            if (show_trail) {
+                for (int k = 3; k >= 1; --k)
+                    draw_fall_trail(hdc, to, rd->after.grid[to.r][to.c],
+                                    dx, dy - k * 12, k);
+            }
             landing_bounce(p, &dx, &dy);
             draw_gem_at(hdc, to, rd->after.grid[to.r][to.c], dx, dy, 0, 0);
         }
@@ -381,13 +579,16 @@ static void draw_current_board(HDC hdc)
                 if (!(rd->refilled & (1ULL << (r * BOARD_COLS + c)))) continue;
                 cell_to_xy(r, c, &x, &y);
                 start_y = BOARD_Y - CELL;   /* v0.5.3: 从棋盘上沿外一格进入，别从老远的上方飞进来 */
+                cell_t pcell = { r, c };
                 dx = x;
                 dy = lerp_int(start_y, y, move_pct);
-                landing_bounce(p, &dx, &dy);
-                {
-                    cell_t pcell = { r, c };
-                    draw_gem_at(hdc, pcell, rd->after.grid[r][c], dx, dy, 0, 0);
+                if (show_trail) {
+                    for (int k = 3; k >= 1; --k)
+                        draw_fall_trail(hdc, pcell, rd->after.grid[r][c],
+                                        dx, dy - k * 12, k);
                 }
+                landing_bounce(p, &dx, &dy);
+                draw_gem_at(hdc, pcell, rd->after.grid[r][c], dx, dy, 0, 0);
             }
         }
 
@@ -473,7 +674,7 @@ static void paint(HDC hdc)
     py += 24;
     draw_text(hdc, L"S：保存进度　L：读取进度", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
     py += 30;
-    draw_text(hdc, L"特效宝石：保留底色 + 金色萤光", px, py, pw, 22, g_fSmall, RGB(150, 115, 20), DT_LEFT);
+    draw_text(hdc, L"特效宝石：横竖箭头抖动 · 炸弹金光上浮", px, py, pw, 22, g_fSmall, RGB(150, 115, 20), DT_LEFT);
 
     draw_text(hdc, L"v0.5.3", BOARD_X, WIN_H - 26, 120, 20, g_fSmall, RGB(150, 160, 170), DT_LEFT | DT_VCENTER);
 
@@ -494,8 +695,6 @@ static void paint(HDC hdc)
 /* ---------------- 动画推进 ---------------- */
 static void anim_stop(void)
 {
-    if (g_hwnd && g_anim.kind != ANIM_NONE)
-        KillTimer(g_hwnd, TIMER_ANIM);
     memset(&g_anim, 0, sizeof g_anim);
     g_view = g.b;
 }
@@ -516,7 +715,6 @@ static void anim_begin(cell_t a, cell_t b, const board_t *before, const turn_res
     g_view = *before;
     g_anim.kind = ANIM_SWAP;
     g_anim.start = GetTickCount();
-    if (g_hwnd) SetTimer(g_hwnd, TIMER_ANIM, 16, NULL);
 }
 
 static void anim_next_phase(void)
@@ -676,9 +874,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_fFx     = CreateFontW(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei");
         g_brBg    = CreateSolidBrush(RGB(244, 247, 250));
         g_brPanel = CreateSolidBrush(RGB(228, 234, 240));
-        for (int i = 0; i < GEM_KIND_NUM; ++i) g_brGem[i] = CreateSolidBrush(GEM_COLOR[i]);
+        for (int i = 0; i < GEM_KIND_NUM; ++i) {
+            g_brGem[i] = CreateSolidBrush(GEM_COLOR[i]);
+            g_brGemTrail[i] = CreateSolidBrush(gem_trail_color(GEM_COLOR[i]));
+        }
         game_new(&g, 0, (unsigned)GetTickCount());
         anim_stop();
+        SetTimer(hwnd, TIMER_ANIM, 16, NULL);   /* 常开：拖动箭头和炸弹金光需要持续重绘 */
         return 0;
     }
     case WM_LBUTTONDOWN:
@@ -710,7 +912,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_DESTROY:
-        if (g_anim.kind != ANIM_NONE) KillTimer(hwnd, TIMER_ANIM);
+        KillTimer(hwnd, TIMER_ANIM);
         PostQuitMessage(0);
         return 0;
     }
