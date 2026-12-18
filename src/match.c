@@ -147,6 +147,15 @@ int match_fx_kind(cell_t p)
     return s_fx[p.r][p.c].kind;
 }
 
+/* 查询特效宝石的原底色：D 绘制时“颜色不变 + 叠金色荧光”要用。
+   普通格 / 越界返回 GEM_EMPTY；彩虹的底色保留为生成时的颜色。 */
+gem_t match_fx_color(cell_t p)
+{
+    if (p.r < 0 || p.r >= BOARD_ROWS || p.c < 0 || p.c >= BOARD_COLS) return GEM_EMPTY;
+    if (s_fx[p.r][p.c].kind == FX_NONE) return GEM_EMPTY;
+    return s_fx[p.r][p.c].color;
+}
+
 /* ========== 核心 1：扫描，找横≥3 / 竖≥3 的段 ==========
  * 与旧版的关键差别：特效宝石当作“通配符”参与连续段——它自身没有
  * 可靠底色（交换可能让旁路表滞后），所以只要它夹在同色宝石之间就
@@ -373,6 +382,7 @@ int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
 
         /* 下落 + 补充（调 A 的接口），并把特效元数据跟着 fall 记录搬家 */
         int nfall = board_gravity(b, falls, MAX_CELLS);
+        if (nfall < 0) nfall = 0;   /* A 出错时按“没有移动”处理 */
         if (nfall > 0) {
             fx_slot_t moved[MAX_CELLS];
             memset(moved, 0, sizeof moved);
@@ -389,7 +399,20 @@ int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
             }
             memcpy(s_fx, moved, sizeof s_fx);
         }
+
+        /* 把下落记录透传给 D：D 据 falls 播“上方宝石落下来 + 坠地抖动” */
+        rd->fall_count = nfall;
+        if (nfall > 0) memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
+
+        /* refill 前先记下空格位图：这些格子将由 board_refill 填入，
+           D 让它们从棋盘上方掉入。 */
+        uint64_t empty_before_refill = 0;
+        for (int id = 0; id < MAX_CELLS; ++id) {
+            int r = id / BOARD_COLS, c = id % BOARD_COLS;
+            if (b->grid[r][c] == GEM_EMPTY) empty_before_refill |= 1ULL << id;
+        }
         board_refill(b, seed);
+        rd->refilled = empty_before_refill;
         board_clone(b, &rd->after);
     }
     return n;

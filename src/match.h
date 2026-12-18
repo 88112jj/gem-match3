@@ -93,6 +93,16 @@ typedef struct {
     board_t   before;    /* 消除前快照 */
     board_t   after;     /* 下落补充后快照 */
     int       score;     /* B 填基础分，C 可在此之上乘倍率 */
+
+    /* ---- 动画数据（B 填，D 播）----
+     * falls      —— board_gravity 的实际移动记录，D 据此播“上方宝石落下来”；
+     * fall_count —— falls 的有效条数；
+     * refilled   —— 本轮 board_refill 新填入格子的位图，D 让它们从棋盘上方掉入。
+     * 注：C 自己构造的轮次（特殊宝石触发轮）可能把这些字段留 0，
+     *     D 播放时要能处理 fall_count==0 的情况（直接 before→after 淡入淡出）。 */
+    fall_t   falls[MAX_CELLS];
+    int      fall_count;
+    uint64_t refilled;
 } round_t;
 
 /* ----------------------------------------------------------------
@@ -124,10 +134,12 @@ int  queue_pop(queue_t* q, int* v);
 
 /* B 模块内部特效状态管理：
    match_reset      —— 清空特效旁路表（开局 / 重开时可调用，非必须）；
-   match_fx_kind    —— 查询某格的特效种类，返回 fx_kind_t（供 D 将来绘制图标）。
+   match_fx_kind    —— 查询某格的特效种类，返回 fx_kind_t；
+   match_fx_color   —— 查询特效宝石的“原底色”（D 绘制时：颜色不变 + 叠金色荧光）。
    不调用也能工作：match_scan 会自动把旁路表与 grid 对齐。 */
 void match_reset(void);
 int  match_fx_kind(cell_t p);
+gem_t match_fx_color(cell_t p);
 
 /* 核心接口：
    match_scan     —— 扫描棋盘，找出所有可消除段与待生成特效；
