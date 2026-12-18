@@ -1,4 +1,4 @@
-﻿#include <string.h>
+#include <string.h>
 #include "match.h"
 
 /* 特殊宝石开关：保留原设计（默认启用）。 */
@@ -69,6 +69,12 @@ static void sync_fx_table(const board_t* b)
             s_fx[r][c].color = GEM_EMPTY;
         }
     }
+}
+
+/* 公开包装：只做 s_fx 与 grid 的对齐，不产生任何其它副作用。 */
+void match_sync(const board_t* b)
+{
+    if (b) sync_fx_table(b);
 }
 
 /* 特效强度：彩虹 > 炸弹 > 直线。同一格生成多种特效时取最强的。 */

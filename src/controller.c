@@ -172,6 +172,10 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         match_scan(&g->b, &probe);
         if (probe.cells.count == 0) {
             board_swap(&g->b, a, b);
+            /* v0.5.4：换回后让 B 的特效旁路表也跟着回到原位。
+               否则 s_fx 会留在交换后的位置：普通宝石被画成“竖/横”（幽灵特效），
+               真正的特效反而丢了颜色。 */
+            match_sync(&g->b);
             g->moves_left++;
             undo_pop(&g->undo, g);        /* 栈也要退，否则撤销会多一步 */
             go(g, ST_WAIT);
@@ -294,6 +298,9 @@ int controller_undo(game_t *g)
 {
     if (g->state != ST_WAIT) return 0;
     if (!undo_pop(&g->undo, g)) return 0;
+    /* v0.5.4：撤销后棋盘回到快照，B 的特效旁路表也要跟着对齐，
+       否则撤销掉的一次 4 连可能在原位置留下“幽灵”横/竖。 */
+    match_sync(&g->b);
     log_append(&g->log, EV_UNDO, "撤销一步", 0);
     return 1;
 }
