@@ -1,6 +1,13 @@
 #include <string.h>
 #include "match.h"
 
+/* 特殊宝石开关：v0.1 初版关闭。
+   界面层还没有接入 match_trigger_special，开启会生成不会触发的“死子”，
+   所以初版让 5 连按普通消除处理。第 15 周扩展项做好触发后改为 1。 */
+#ifndef MATCH_ENABLE_SPECIAL
+#define MATCH_ENABLE_SPECIAL 0
+#endif
+
 /* ========== 环形队列：先进先出，满/空都要判断 ========== */
 
 void queue_init(queue_t* q)
@@ -81,7 +88,9 @@ void match_scan(const board_t* b, match_result_t* out)
                 /* 横 5 连及以上 → 记录生成横向宝石（消整行） */
                 if (len >= 5) {
                     int mid = start + len / 2;
+#if MATCH_ENABLE_SPECIAL
                     mark_special(out, (cell_t) { r, mid }, GEM_ROW);
+#endif
                 }
             }
         }
@@ -106,7 +115,9 @@ void match_scan(const board_t* b, match_result_t* out)
                 /* 竖 5 连及以上 → 记录生成竖向宝石（消整列） */
                 if (len >= 5) {
                     int mid = start + len / 2;
+#if MATCH_ENABLE_SPECIAL
                     mark_special(out, (cell_t) { mid, c }, GEM_COL);
+#endif
                 }
             }
         }
@@ -124,7 +135,9 @@ void match_scan(const board_t* b, match_result_t* out)
     for (int id = 0; id < MAX_CELLS; ++id) {
         if (cross & (1ULL << id)) {
             ++out->crossed;
+#if MATCH_ENABLE_SPECIAL
             mark_special(out, (cell_t) { id / BOARD_COLS, id% BOARD_COLS }, GEM_CROSS);
+#endif
         }
     }
 }

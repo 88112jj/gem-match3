@@ -2,7 +2,7 @@
 
 > 四人小组项目 ｜ C11 + Win32 GDI，**不使用 C++、STL 或任何第三方库** ｜ 2026-12
 
-当前版本：**v0.1（最小可玩版，2026-12-18）** —— `main` 上可直接编译、可运行、可测试。
+当前版本：**v0.2（最小可玩版，2026-12-18）** —— `main` 上可直接编译、可运行、可测试。
 
 ---
 
@@ -83,6 +83,7 @@ docs/C模块说明.md        给界面层的 turn_result_t 对接说明
 | v0.2-a | 12-04 15:49 | A：`board_gravity / board_refill / board_clone` + `fall_t`（6 组测试） |
 | v0.1-c | 12-05 16:39 | C：状态机 / 回合编排 / 计分 / 撤销栈 / 日志 / 关卡（43 条断言） |
 | **v0.1** | **12-18** | **集成 A v0.2 + B + C，补 `GEM_CROSS/ROW/COL` 枚举与 `stdint.h`，新增最小可玩 Win32 界面；`main` 首次可编译、可运行、测试全过** |
+| **v0.2** | **12-18** | **修复：初版界面出现不会触发的“横/竖/十”宝石（界面层尚未接入触发）→ `match.c` 增加 `MATCH_ENABLE_SPECIAL` 开关并默认关闭，5 连按普通消除处理** |
 
 分支：`feat/board-v0.1`、`feat/board-v0.2`、`feat/match`、`feat/controller`、`integration-test`、`main`。
 PR：#1（B，`feat/match`）、#2（C，`feat/controller`）。
@@ -104,7 +105,7 @@ PR：#1（B，`feat/match`）、#2（C，`feat/controller`）。
 
 - 界面为最小可玩版：**暂无动画帧队列**（直接刷新），下一版（v0.2）补；
 - 随机开局目前由 `controller.c` 内的 `dev_board_new()` 占位，待 A 交付 `board_init_random` 后替换；
-- 特殊宝石（十字/横/纵）只能被生成、尚未触发（扩展项，排 v0.3）；
+- 特殊宝石（十字/横/纵）初版已关闭生成（`MATCH_ENABLE_SPECIAL=0`），5 连按普通消除；触发逻辑排 v0.3；
 - 无解检测未接入洗牌；存档/读档未做；
 - 关卡表写死在 `controller.c` 的 `LEVELS[]` 中。
 
