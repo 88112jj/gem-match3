@@ -81,6 +81,33 @@ static void test_v02(void)
     puts("PASS: capacity, clone independence, refill, seed replay, invalid inputs");
 }
 
+/* 从成品棋盘的每格往右、往下看，与生成时的检查方向相反。 */
+static void test_v03(void)
+{
+    board_t a, b;
+    for (unsigned i = 0; i < 1000; ++i) {
+        unsigned first = i, second = i;
+        board_init_random(&a, &first);
+        board_init_random(&b, &second);
+        assert(same_board(&a, &b) && first == second);
+        for (int r = 0; r < BOARD_ROWS; ++r) {
+            for (int c = 0; c < BOARD_COLS; ++c) {
+                gem_t x = a.grid[r][c];
+                assert(x > GEM_EMPTY && x < GEM_KIND_NUM);
+                if (c + 2 < BOARD_COLS)
+                    assert(x != a.grid[r][c+1] || x != a.grid[r][c+2]);
+                if (r + 2 < BOARD_ROWS)
+                    assert(x != a.grid[r+1][c] || x != a.grid[r+2][c]);
+            }
+        }
+    }
+    unsigned state = 42;
+    board_init_random(0, &state);
+    board_init_random(&a, 0);
+    assert(state == 42 && same_board(&a, &b));
+    puts("PASS: 1000 starts, valid gems, no triples, repeatable seeds, null checks");
+}
+
 int main(void)
 {
     /* 对边界附近的所有坐标进行检查。 */
@@ -124,6 +151,7 @@ int main(void)
     board_swap(0,(cell_t){0,0},(cell_t){0,1});
     puts("PASS: invalid coordinates and null pointer");
     test_v02();
+    test_v03();
     puts("ALL TESTS PASSED");
     return 0;
 }
