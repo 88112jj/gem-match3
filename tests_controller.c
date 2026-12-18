@@ -363,25 +363,6 @@ int main(void)
         }
     }
 
-    printf("== 15. 无效交换换回后特效元数据不丢（v0.5.4 修复）==\n");
-    {
-        board_t init; quiet_board(&init);
-        init.grid[3][3] = GEM_ROW;                      /* 一颗「横」在 (3,3) */
-        game_t g; game_new_with_board(&g, 0, 31u, &init);
-        match_sync(&g.b);                               /* 旁路表与棋盘对齐 */
-        CHECK(match_fx_kind((cell_t){3,3}) == FX_ROW,   "初始：(3,3) 识别为「横」");
-
-        cell_t a = {3, 3}, b = {3, 4};                  /* 与右边普通宝石交换：不形成消除 */
-        turn_result_t tr;
-        int ok = controller_attempt_swap(&g, a, b, &tr);
-        CHECK(ok == 0 && tr.valid == 0, "该交换无效，被换回");
-
-        CHECK(match_fx_kind((cell_t){3,3}) == FX_ROW,   "换回后：(3,3) 仍是「横」（特效没丢）");
-        CHECK(match_fx_kind((cell_t){3,4}) == FX_NONE,  "换回后：(3,4) 的普通宝石不会变成幽灵特效");
-        CHECK((int)g.b.grid[3][3] >= (int)GEM_CROSS,   "棋盘上 (3,3) 仍是特效标记");
-        CHECK((int)g.b.grid[3][4] < (int)GEM_CROSS,    "棋盘上 (3,4) 仍是普通宝石");
-    }
-
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
 }

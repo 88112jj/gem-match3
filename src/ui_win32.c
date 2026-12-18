@@ -255,7 +255,7 @@ static void draw_board(HDC hdc, const board_t *b,
             if (clearing && (clearing->bits & bit)) {
                 shrink = clear_pct * 24 / 100;
                 glow = 1;
-                /* v0.5.4：不要在这里提前 continue 隐藏宝石。
+                /* v0.5.3：不要在这里提前 continue 隐藏宝石。
                    原来 clear_pct>=94 就跳过绘制，最后 ~14ms 这些格子直接露出底板，
                    看着就是“消除的一瞬间整片空白”。让宝石缩到最小一直画到 CLEAR 结束，
                    下一阶段 FALL 的第一帧就由下落宝石接手。 */
@@ -356,7 +356,7 @@ static void draw_current_board(HDC hdc)
         }
         draw_board(hdc, &rd->after, skip, NULL, 0);
 
-        /* v0.5.4：下落/补充的宝石只允许画在棋盘区域内。
+        /* v0.5.3：下落/补充的宝石只允许画在棋盘区域内。
            原来 refill 的宝石起始 y = BOARD_Y-(r+1)*CELL，会画到棋盘上方、
            压住标题（截图里标题上的那颗 Y）。裁剪之后它们从棋盘上沿进入。 */
         int saved_dc = SaveDC(hdc);
@@ -380,7 +380,7 @@ static void draw_current_board(HDC hdc)
                 int x, y, start_y, dx, dy;
                 if (!(rd->refilled & (1ULL << (r * BOARD_COLS + c)))) continue;
                 cell_to_xy(r, c, &x, &y);
-                start_y = BOARD_Y - CELL;   /* v0.5.4: 从棋盘上沿外一格进入，别从老远的上方飞进来 */
+                start_y = BOARD_Y - CELL;   /* v0.5.3: 从棋盘上沿外一格进入，别从老远的上方飞进来 */
                 dx = x;
                 dy = lerp_int(start_y, y, move_pct);
                 landing_bounce(p, &dx, &dy);
@@ -475,7 +475,7 @@ static void paint(HDC hdc)
     py += 30;
     draw_text(hdc, L"特效宝石：保留底色 + 金色萤光", px, py, pw, 22, g_fSmall, RGB(150, 115, 20), DT_LEFT);
 
-    draw_text(hdc, L"v0.5.4", BOARD_X, WIN_H - 26, 120, 20, g_fSmall, RGB(150, 160, 170), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v0.5.3", BOARD_X, WIN_H - 26, 120, 20, g_fSmall, RGB(150, 160, 170), DT_LEFT | DT_VCENTER);
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
         RECT all = { BOARD_X - 8, BOARD_Y - 8, BOARD_X + CELL * BOARD_COLS + 8, BOARD_Y + CELL * BOARD_ROWS + 8 };
@@ -731,7 +731,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v0.5.4 · 数据结构综合实训",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v0.5.3 · 数据结构综合实训",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
