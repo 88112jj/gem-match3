@@ -765,7 +765,7 @@ static void map_node_xy(int id, int *x, int *y)
         142, 204, 379, 526, 716, 648, 616, 763, 763, 889
     };
     static const int py[LEVELMAP_NODE_COUNT] = {
-        478, 339, 488, 539, 147, 635, 713, 638, 729, 695
+        478, 339, 488, 539, 147, 575, 713, 638, 760, 695
     };
     *x = MAP_X + MAP_W * px[id] / 1000;
     *y = MAP_Y + MAP_H * py[id] / 1000;
