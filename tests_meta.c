@@ -94,38 +94,7 @@ int main(void)
         CHECK(meta_add_berries(0, 3) == 0, "空指针安全");
     }
 
-    printf("== 6. 商店：价格与能否购买 ================\n");
-    {
-        profile_t p; meta_profile_init(&p);
-        CHECK(shop_price(0) == 1 && shop_price(1) == 3 && shop_price(2) == 2, "三种商品价格：1 / 3 / 2");
-        CHECK(shop_price(-1) == -1 && shop_price(99) == -1, "非法商品 id → -1");
-        CHECK(shop_can_buy(&p, 0) == 0, "果为 0 时买不起任何东西");
-        p.berries = 1;
-        CHECK(shop_can_buy(&p, 0) == 1, "1 果：买得起提示券（1 果）");
-        CHECK(shop_can_buy(&p, 1) == 0, "1 果：买不起锤子（3 果）");
-        CHECK(shop_can_buy(&p, 99) == 0, "非法商品 id 不能买");
-        CHECK(shop_can_buy(0, 0) == 0, "空指针安全");
-    }
-
-    printf("== 7. 商店：购买 / 使用 ====================\n");
-    {
-        profile_t p; meta_profile_init(&p);
-        p.berries = 5;
-        CHECK(shop_buy(&p, 1) == 1, "5 果买锤子（3 果）成功");
-        CHECK(p.berries == 2 && p.items[1] == 1, "余额 2、锤子数 1");
-        CHECK(shop_buy(&p, 1) == 0, "余额 2 再买锤子（3 果）→ 失败");
-        CHECK(p.berries == 2 && p.items[1] == 1, "失败时不扣果、不加道具");
-        CHECK(shop_buy(&p, 0) == 1 && p.berries == 1 && p.items[0] == 1, "再买提示券（1 果）成功，余额 1");
-        CHECK(shop_buy(&p, 99) == 0, "非法商品 id 购买失败");
-        CHECK(shop_buy(0, 0) == 0, "空指针购买安全");
-
-        CHECK(shop_use_item(&p, 1) == 1, "用掉一个锤子成功");
-        CHECK(p.items[1] == 0, "锤子数量 1 → 0");
-        CHECK(shop_use_item(&p, 1) == 0, "锤子为 0 时再用失败");
-        CHECK(shop_use_item(&p, 5) == 0, "非法道具 id 使用失败");
-    }
-
-    printf("== 8. controller_result：把本局结果交给结算 ===\n");
+    printf("== 6. controller_result：把本局结果交给结算 ===\n");
     {
         board_t init; crafted_board(&init);
         game_t g; game_new_with_board(&g, 0, 7u, &init);
@@ -150,10 +119,10 @@ int main(void)
         profile_t p; meta_profile_init(&p);
         int got = meta_finish_level(&p, r.level, stars);
         CHECK(got == 3 && p.levels[0].best_stars == 3, "结算：记 3 星 + 发 3 颗小红果");
-        CHECK(shop_buy(&p, 1) == 1 && p.items[1] == 1 && p.berries == 0, "3 颗果正好买一把锤子");
+        CHECK(p.berries == 3, "3 颗小红果已入账（商店规则由 D 的 tests_shop.c 覆盖）");
     }
 
-    printf("== 9. controller_result：收集类关卡 ========\n");
+    printf("== 7. controller_result：收集类关卡 ========\n");
     {
         game_t g; game_new(&g, 2, 123u);            /* 10 关表里第 3 关是收集类 */
         level_result_t r;

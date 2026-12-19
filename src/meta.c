@@ -1,13 +1,6 @@
 #include <string.h>
 #include "meta.h"
 
-/* 商品表：顺序就是 item_id。价格是小红果数。 */
-const shop_item_t SHOP_ITEMS[SHOP_ITEM_KINDS] = {
-    { 0, "提示券", 1 },   /* 关卡里多一次提示 */
-    { 1, "锤子",   3 },   /* 消掉任意一格 */
-    { 2, "洗牌券", 2 }    /* 无解时手动重排一次 */
-};
-
 /* ============================================================
    评级：剩的步数越多，说明解得越漂亮
      剩余步数 ≥ 总步数 50%  → 3 星（3 颗小红果）
@@ -59,37 +52,4 @@ int meta_finish_level(profile_t *p, int level, int stars)
     int reward = meta_reward(stars);
     meta_add_berries(p, reward);
     return reward;
-}
-
-/* ============================================================
-   商店：买 = 查价格 → 看余额 → 扣果、道具 +1
-   ============================================================ */
-int shop_price(int item_id)
-{
-    if (item_id < 0 || item_id >= SHOP_ITEM_KINDS) return -1;
-    return SHOP_ITEMS[item_id].price;
-}
-
-int shop_can_buy(const profile_t *p, int item_id)
-{
-    if (p == 0) return 0;
-    int price = shop_price(item_id);
-    if (price < 0) return 0;
-    return p->berries >= price;
-}
-
-int shop_buy(profile_t *p, int item_id)
-{
-    if (!shop_can_buy(p, item_id)) return 0;
-    p->berries -= SHOP_ITEMS[item_id].price;
-    p->items[item_id]++;
-    return 1;
-}
-
-int shop_use_item(profile_t *p, int item_id)
-{
-    if (p == 0 || item_id < 0 || item_id >= SHOP_ITEM_KINDS) return 0;
-    if (p->items[item_id] <= 0) return 0;
-    p->items[item_id]--;
-    return 1;
 }
