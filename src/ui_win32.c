@@ -7,6 +7,8 @@
 #include "levelmap.h"
 #include "save.h"
 
+#pragma comment(lib, "msimg32.lib")
+
 /* ============================================================
    ui_win32.c —— D 模块 v1.0
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
@@ -86,7 +88,6 @@ static cell_t g_hint_b = { -1, -1 };
 static wchar_t g_msg[160] = L"";
 static HFONT g_fTitle, g_fBig, g_fMid, g_fSmall;
 static HFONT g_fLetter, g_fFx;
-static HFONT g_fBerry;
 static HBRUSH g_brGem[GEM_KIND_NUM];
 static HBRUSH g_brGemTrail[GEM_KIND_NUM];   /* 下落拖影用的浅色宝石笔刷 */
 static HBRUSH g_brBg, g_brPanel;
@@ -98,6 +99,7 @@ static HBITMAP g_map_shop_bmp = NULL;
 static HBITMAP g_map_berry_bmp = NULL;
 static HBITMAP g_shop_bg_bmp = NULL;
 static HBITMAP g_shop_detail_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
+static HBITMAP g_berry_digits_bmp = NULL;
 static HBITMAP g_gem_bmp[GEM_KIND_NUM] = { 0 };
 static HBITMAP g_shop_icon_bmp[SHOP_ITEM_KINDS] = { 0 };
 static HDC g_sprite_dc = NULL;
@@ -245,6 +247,30 @@ static void draw_text(HDC hdc, const wchar_t *s, int x, int y, int w, int h,
     SetBkMode(hdc, TRANSPARENT);
     RECT rc = { x, y, x + w, y + h };
     DrawTextW(hdc, s, -1, &rc, flags);
+}
+
+/* 小红果余额统一用参考图同款 0–9 字形：把水彩数字裁成透明贴图后居中叠回。 */
+static void draw_berry_number(HDC hdc, int value, int cx, int cy)
+{
+    wchar_t buf[16];
+    int n = swprintf(buf, 16, L"%d", value);
+    const int cw = 24, ch = 30;
+    if (n <= 0) return;
+    if (g_berry_digits_bmp && g_sprite_dc) {
+        HGDIOBJ old = SelectObject(g_sprite_dc, g_berry_digits_bmp);
+        SetStretchBltMode(hdc, HALFTONE);
+        int x = cx - n * cw / 2, y = cy - ch / 2;
+        for (int i = 0; i < n; ++i) {
+            int d = buf[i] - L'0';
+            if (d < 0 || d > 9) continue;
+            TransparentBlt(hdc, x + i * cw, y, cw, ch, g_sprite_dc,
+                           d * 48, 0, 48, 60, RGB(255, 0, 255));
+        }
+        SelectObject(g_sprite_dc, old);
+    } else {
+        draw_text(hdc, buf, cx - 40, cy - 20, 80, 40, g_fMid,
+                  RGB(121, 66, 43), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 }
 
 static int ease100(int pct)
@@ -974,9 +1000,7 @@ static void paint_map(HDC hdc)
             SelectObject(hdc, oldPen);
             DeleteObject(glow);
         }
-        swprintf(buf, 240, L"%d", g_profile.berries);
-        draw_text(hdc, buf, 692, 50, 52, 44, g_fBerry, RGB(116, 63, 43),
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        draw_berry_number(hdc, g_profile.berries, 718, 72);
     }
 
     /* 没有动态消息时保留生成图自带的底部提示；只有关卡返回等结果才临时盖一层。 */
@@ -1194,9 +1218,7 @@ static void paint_shop_detail(HDC hdc)
 
     draw_text(hdc, L"小红果", 662, 60, 68, 46, g_fMid, RGB(113, 66, 42),
               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    swprintf(buf, 40, L"%d", g_profile.berries);
-    draw_text(hdc, buf, 738, 58, 56, 46, g_fBerry, RGB(113, 66, 42),
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw_berry_number(hdc, g_profile.berries, 762, 82);
 
     swprintf(buf, 40, L"%d", g_profile.items[id]);
     draw_text(hdc, buf, 742, 348, 54, 42, g_fMid, RGB(103, 66, 41),
@@ -1227,9 +1249,7 @@ static void paint_shop_ai(HDC hdc)
     SelectObject(g_sprite_dc, old);
 
     /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
-    swprintf(buf, 40, L"%d", g_profile.berries);
-    draw_text(hdc, buf, 723, 78, 82, 42, g_fBerry, RGB(91, 55, 34),
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    draw_berry_number(hdc, g_profile.berries, 764, 99);
 
     /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
     if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
@@ -2131,7 +2151,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_fSmall  = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fLetter = CreateFontW(-26, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fFx     = CreateFontW(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
-        g_fBerry  = CreateFontW(-30, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Comic Sans MS");
         g_fStar   = CreateFontW(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_fStarBig = CreateFontW(-56, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_brBg    = CreateSolidBrush(RGB(255, 250, 239));
@@ -2169,6 +2188,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_shop_detail_bmp[i] = (HBITMAP)LoadImageW(NULL, detail_file[i], IMAGE_BITMAP,
                                                             0, 0, LR_LOADFROMFILE);
         }
+        g_berry_digits_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\berry_digits.bmp", IMAGE_BITMAP,
+                                                 0, 0, LR_LOADFROMFILE);
         g_sprite_dc = CreateCompatibleDC(NULL);
         {
             static const wchar_t *gem_file[GEM_KIND_NUM] = {
@@ -2289,6 +2310,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_shop_detail_bmp[i] = NULL;
             }
         }
+        if (g_berry_digits_bmp) {
+            DeleteObject(g_berry_digits_bmp);
+            g_berry_digits_bmp = NULL;
+        }
         if (g_sprite_dc) {
             DeleteDC(g_sprite_dc);
             g_sprite_dc = NULL;
@@ -2312,10 +2337,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_fStarBig) {
             DeleteObject(g_fStarBig);
             g_fStarBig = NULL;
-        }
-        if (g_fBerry) {
-            DeleteObject(g_fBerry);
-            g_fBerry = NULL;
         }
         PostQuitMessage(0);
         return 0;
