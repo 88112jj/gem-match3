@@ -51,14 +51,14 @@
 #define SHOP_BACK_W 114
 #define SHOP_BACK_H 40
 
-#define MAP_SHOP_X 766
-#define MAP_SHOP_Y 4
-#define MAP_SHOP_W 62
-#define MAP_SHOP_H 62
-#define MAP_RULES_X 696
-#define MAP_RULES_Y 4
-#define MAP_RULES_W 62
-#define MAP_RULES_H 62
+#define MAP_SHOP_X 836
+#define MAP_SHOP_Y 31
+#define MAP_SHOP_W 68
+#define MAP_SHOP_H 68
+#define MAP_RULES_X 758
+#define MAP_RULES_Y 31
+#define MAP_RULES_W 68
+#define MAP_RULES_H 68
 
 #define MAP_BERRY_X 836
 #define MAP_BERRY_Y 7
@@ -763,10 +763,10 @@ static void map_node_xy(int id, int *x, int *y)
 {
     /* 按校园地图参考图上 10 个地标的相对位置换算，千分比避免浮点。 */
     static const int px[LEVELMAP_NODE_COUNT] = {
-        142, 204, 379, 526, 716, 648, 616, 763, 763, 889
+        136, 269, 403, 551, 708, 667, 637, 779, 787, 913
     };
     static const int py[LEVELMAP_NODE_COUNT] = {
-        478, 339, 488, 539, 147, 575, 713, 638, 760, 695
+        419, 320, 408, 514, 227, 589, 723, 647, 766, 715
     };
     *x = MAP_X + MAP_W * px[id] / 1000;
     *y = MAP_Y + MAP_H * py[id] / 1000;
@@ -830,7 +830,7 @@ static void draw_map_node(HDC hdc, int id, int hovered)
 
     /* 十关全部用同一套圆牌：同尺寸、同配色、同棕色描边，只显示数字。 */
     if (unlocked && (best == 0 || hovered)) {
-        int rx = 32, ry = 32;
+        int rx = 35, ry = 35;
         if (best == 0) {
             /* 16ms 定时器在重绘：让当前可挑战关卡的描边轻轻呼吸。 */
             DWORD phase = GetTickCount() % 1400;
@@ -858,12 +858,12 @@ static void draw_map_node(HDC hdc, int id, int hovered)
         HBRUSH inner = CreateSolidBrush(unlocked ? RGB(255, 224, 119) : RGB(230, 221, 207));
         HGDIOBJ old_brush = SelectObject(hdc, outer);
         HGDIOBJ old_pen = SelectObject(hdc, outer_pen);
-        Ellipse(hdc, x - 29, y - 29, x + 29, y + 29);
+        Ellipse(hdc, x - 33, y - 33, x + 33, y + 33);
         SelectObject(hdc, GetStockObject(NULL_PEN));
         SelectObject(hdc, fill);
-        Ellipse(hdc, x - 24, y - 24, x + 24, y + 24);
+        Ellipse(hdc, x - 28, y - 28, x + 28, y + 28);
         SelectObject(hdc, inner);
-        Ellipse(hdc, x - 20, y - 20, x + 20, y + 20);
+        Ellipse(hdc, x - 24, y - 24, x + 24, y + 24);
         SelectObject(hdc, old_pen);
         SelectObject(hdc, old_brush);
         DeleteObject(inner);
@@ -881,7 +881,7 @@ static void draw_map_node(HDC hdc, int id, int hovered)
 
     if (!unlocked) {
         /* 锁着的关卡用同款灰化圆牌，并在右下角叠一个小锁。 */
-        draw_lock_badge(hdc, x + 22, y + 20);
+        draw_lock_badge(hdc, x + 22, y + 22);
         return;
     }
 
@@ -951,110 +951,57 @@ static void paint_map(HDC hdc)
         RestoreDC(hdc, saved);
     }
 
-    /* 地图铺满整窗；只保留右上角漂浮的玩法、商店、小红果按钮。 */
+    /* 新主界面已经画好标题、?, 商店袋和小红果框；这里只叠实时余额和悬停描边。 */
     {
-        if (g_map_help_bmp && g_sprite_dc) {
-            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_help_bmp);
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H,
-                       g_sprite_dc, 0, 0, 93, 93, SRCCOPY);
-            SelectObject(g_sprite_dc, old);
-            if (g_hover_rules_btn) {
-                HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
-                HGDIOBJ oldPen = SelectObject(hdc, glow);
-                HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Ellipse(hdc, MAP_RULES_X - 5, MAP_RULES_Y - 5,
-                        MAP_RULES_X + MAP_RULES_W + 5, MAP_RULES_Y + MAP_RULES_H + 5);
-                SelectObject(hdc, oldBrush);
-                SelectObject(hdc, oldPen);
-                DeleteObject(glow);
-            }
-        } else {
-            HBRUSH qbtn = CreateSolidBrush(g_hover_rules_btn
-                ? RGB(150, 123, 206) : RGB(121, 91, 185));
-            draw_round_rect(hdc, MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H, qbtn);
-            DeleteObject(qbtn);
-            draw_text(hdc, L"?", MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H,
-                      g_fMid, RGB(255, 252, 240), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (g_hover_rules_btn) {
+            HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
+            HGDIOBJ oldPen = SelectObject(hdc, glow);
+            HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Ellipse(hdc, MAP_RULES_X - 4, MAP_RULES_Y - 4,
+                    MAP_RULES_X + MAP_RULES_W + 4, MAP_RULES_Y + MAP_RULES_H + 4);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(glow);
         }
+        if (g_hover_shop_entry) {
+            HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
+            HGDIOBJ oldPen = SelectObject(hdc, glow);
+            HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Ellipse(hdc, MAP_SHOP_X - 4, MAP_SHOP_Y - 4,
+                    MAP_SHOP_X + MAP_SHOP_W + 4, MAP_SHOP_Y + MAP_SHOP_H + 4);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(glow);
+        }
+        swprintf(buf, 240, L"%d", g_profile.berries);
+        draw_text(hdc, buf, 692, 50, 52, 44, g_fMid, RGB(116, 63, 43),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    {
-        if (g_map_shop_bmp && g_sprite_dc) {
-            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_shop_bmp);
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H,
-                       g_sprite_dc, 0, 0, 93, 93, SRCCOPY);
-            SelectObject(g_sprite_dc, old);
-            if (g_hover_shop_entry) {
-                HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
-                HGDIOBJ oldPen = SelectObject(hdc, glow);
-                HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Ellipse(hdc, MAP_SHOP_X - 5, MAP_SHOP_Y - 5,
-                        MAP_SHOP_X + MAP_SHOP_W + 5, MAP_SHOP_Y + MAP_SHOP_H + 5);
-                SelectObject(hdc, oldBrush);
-                SelectObject(hdc, oldPen);
-                DeleteObject(glow);
-            }
-        } else {
-            HBRUSH shop_btn = CreateSolidBrush(g_hover_shop_entry
-                ? RGB(79, 151, 96) : RGB(58, 125, 79));
-            draw_round_rect(hdc, MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H, shop_btn);
-            DeleteObject(shop_btn);
-            draw_text(hdc, L"商 店", MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H,
-                      g_fMid, RGB(255, 250, 230), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-    }
-
-    {
-        int bx = MAP_BERRY_X, by = MAP_BERRY_Y, bw = MAP_BERRY_W, bh = MAP_BERRY_H;
-        HBRUSH edge = CreateSolidBrush(RGB(99, 64, 46));
-        HBRUSH pill = CreateSolidBrush(RGB(255, 250, 234));
-        draw_round_rect(hdc, bx - 2, by - 2, bw + 4, bh + 4, edge);
-        draw_round_rect(hdc, bx, by, bw, bh, pill);
-        DeleteObject(edge);
-        DeleteObject(pill);
-        if (g_map_berry_bmp && g_sprite_dc) {
-            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_berry_bmp);
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, bx + 1, by + 2, 44, 44, g_sprite_dc, 0, 0, 72, 72, SRCCOPY);
-            SelectObject(g_sprite_dc, old);
-            swprintf(buf, 240, L"小红果 %d", g_profile.berries);
-            draw_text(hdc, buf, bx + 42, by, bw - 46, bh, g_fSmall, RGB(112, 68, 50),
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        } else {
-            swprintf(buf, 240, L"小红果  %d", g_profile.berries);
-            draw_text(hdc, buf, bx + 10, by, bw - 20, bh, g_fMid,
-                      RGB(125, 45, 25), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-    }
-
-    /* 底部小浮条：有关卡提示时优先显示提示，否则悬停显示关卡名和最佳星数。 */
+    /* 没有动态消息时保留生成图自带的底部提示；只有关卡返回等结果才临时盖一层。 */
     if (g_msg[0] != 0) {
-        int tx = 190, ty = WIN_H - 64;
-        int tw = WIN_W - 380, th = 34;
+        int tx = 252, ty = 633;
+        int tw = 448, th = 62;
         HBRUSH tip = CreateSolidBrush(RGB(255, 250, 232));
         draw_round_rect(hdc, tx, ty, tw, th, tip);
         draw_text(hdc, g_msg, tx + 8, ty, tw - 16, th, g_fMid, RGB(85, 72, 58),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
-    } else if (g_hover_level >= 0 && g_hover_level < g_level_node_count) {
-        int tx = 140, ty = WIN_H - 62;
-        int tw = 700, th = 32;
-        HBRUSH tip = CreateSolidBrush(RGB(255, 252, 239));
-        draw_round_rect(hdc, tx, ty, tw, th, tip);
-        int id = g_hover_level;
-        utf8_to_wide(g_level_nodes[id].name, name, 80);
-        if (g_profile.levels[id].unlocked)
-            swprintf(buf, 240, L"%ls   ★%d", name, g_profile.levels[id].best_stars);
-        else
-            swprintf(buf, 240, L"%ls   尚未解锁", name);
-        draw_text(hdc, buf, tx + 8, ty, tw - 16, th, g_fMid, RGB(78, 86, 48),
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.0", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
-              RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    {
+        int vx = WIN_W - 146, vy = WIN_H - 48, vw = 132, vh = 34;
+        HBRUSH vb = CreateSolidBrush(RGB(255, 250, 232));
+        HPEN vp = CreatePen(PS_SOLID, 2, RGB(156, 127, 83));
+        HGDIOBJ ob = SelectObject(hdc, vb);
+        HGDIOBJ op = SelectObject(hdc, vp);
+        RoundRect(hdc, vx, vy, vx + vw, vy + vh, 12, 12);
+        SelectObject(hdc, op);
+        SelectObject(hdc, ob);
+        DeleteObject(vp);
+        DeleteObject(vb);
+        draw_text(hdc, L"v1.0", vx, vy, vw, vh, g_fSmall, RGB(137, 108, 69),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 }
 
 /* ============================================================
