@@ -58,3 +58,12 @@ session_log.txt
 *.obj
 *.pdb
 
+# Runtime save data (player-specific progress must not be committed)
+gem_profile.dat
+gem_board.dat
+gem_save.txt
+gem_*.old.*
+gem_*.tmp
+
+# Input-method log that some Windows tools drop into the current folder
+debug.log

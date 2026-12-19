@@ -24,7 +24,7 @@ cl /nologo /std:c11 /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /Isrc ^
    src\main.c src\ui_win32.c ^
    src\controller.c src\state.c src\undo.c src\log.c ^
    src\board.c src\match.c src\graph.c ^
-   src\meta.c src\levelmap.c src\save.c ^
+   src\meta.c src\shop.c src\levelmap.c src\save.c ^
    /Fe:game.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib winmm.lib
 if errorlevel 1 (
     echo [BUILD FAILED]
