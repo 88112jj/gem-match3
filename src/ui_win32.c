@@ -3,12 +3,16 @@
 #include <wchar.h>
 #include <string.h>
 #include "controller.h"
+#include "shop.h"
+#include "levelmap.h"
+#include "save.h"
 
 /* ============================================================
-   ui_win32.c —— D 模块 v0.5
+   ui_win32.c —— D 模块 v1.0
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
+   关卡图：读 levelmap 节点/解锁 + profile 最佳星数
+   商店：读 shop 的静态商品表，购买成功写 profile 存档
    动画：交换滑动、消除闪烁、下落/补位、坠地抖动
-   特效：普通宝石保留底色；直线用抖动箭头，炸弹用上浮的全身金光，不写特效字
    ============================================================ */
 
 #define WIN_W 980
@@ -17,6 +21,45 @@
 #define BOARD_Y 96
 #define CELL    74
 #define PAD     3
+
+/* 关卡图页：图片保持 644:456 的宽高比，节点坐标按原图像素位置等比例换算。 */
+#define MAP_X   0
+#define MAP_Y   0
+#define MAP_W   WIN_W
+#define MAP_H   WIN_H
+
+/* 商店页：三张商品卡由 SHOP_ITEMS[] 循环绘制，不写死每件商品。 */
+#define SHOP_CARD_W 286
+#define SHOP_CARD_H 460
+#define SHOP_CARD_GAP 20
+#define SHOP_CARD_Y 126
+#define SHOP_CARD_X0 42
+
+#define SHOP_BACK_X 620
+#define SHOP_BACK_Y 23
+#define SHOP_BACK_W 114
+#define SHOP_BACK_H 40
+
+#define MAP_SHOP_X 766
+#define MAP_SHOP_Y 4
+#define MAP_SHOP_W 62
+#define MAP_SHOP_H 62
+#define MAP_RULES_X 696
+#define MAP_RULES_Y 4
+#define MAP_RULES_W 62
+#define MAP_RULES_H 62
+
+#define MAP_BERRY_X 836
+#define MAP_BERRY_Y 7
+#define MAP_BERRY_W 122
+#define MAP_BERRY_H 48
+
+#define RULES_BACK_X 786
+#define RULES_BACK_Y 22
+#define RULES_BACK_W 150
+#define RULES_BACK_H 42
+
+#define RUN_SAVE_PATH "gem_save.txt"
 
 #define TIMER_ANIM 1
 #define SWAP_MS   140
@@ -29,12 +72,58 @@ static board_t g_view;                 /* 当前画在屏幕上的棋盘，动�
 static int g_sel_r = -1, g_sel_c = -1;
 static cell_t g_hint_a = { -1, -1 };
 static cell_t g_hint_b = { -1, -1 };
-static wchar_t g_msg[160] = L"点击两颗相邻的宝石交换";
+static wchar_t g_msg[160] = L"";
 static HFONT g_fTitle, g_fBig, g_fMid, g_fSmall;
 static HFONT g_fLetter, g_fFx;
 static HBRUSH g_brGem[GEM_KIND_NUM];
 static HBRUSH g_brGemTrail[GEM_KIND_NUM];   /* 下落拖影用的浅色宝石笔刷 */
 static HBRUSH g_brBg, g_brPanel;
+static HFONT g_fStar, g_fStarBig;
+static HBITMAP g_map_bmp = NULL;
+static HBITMAP g_bg_bmp = NULL;
+static HBITMAP g_map_help_bmp = NULL;
+static HBITMAP g_map_shop_bmp = NULL;
+static HBITMAP g_map_berry_bmp = NULL;
+static HBITMAP g_gem_bmp[GEM_KIND_NUM] = { 0 };
+static HBITMAP g_shop_icon_bmp[SHOP_ITEM_KINDS] = { 0 };
+static HDC g_sprite_dc = NULL;
+
+/* ---------- 界面页与玩家档案 ---------- */
+typedef enum { SCR_MAP = 0, SCR_PLAY, SCR_SHOP, SCR_RULES } screen_t;
+static screen_t g_screen = SCR_MAP;
+static screen_t g_shop_return = SCR_MAP;
+static screen_t g_rules_return = SCR_MAP;
+static profile_t g_profile;
+static wchar_t g_shop_msg[160] = L"点「购买」兑换，自动保存进度";
+static int g_hover_shop_entry = 0;
+static int g_hover_rules_btn = 0;
+static int g_hover_back = 0;
+static int g_hover_buy = -1;
+
+/* 一次结算只发一次奖：动画播完后由 settle_if_finished() 写入档案。 */
+static int g_result_handled = 0;
+static int g_last_stars = 0;
+static int g_last_reward = 0;
+static int g_last_best_before = 0;
+static int g_last_saved = 1;
+static int g_last_unlock_count = 0;
+static int g_last_unlocked[2] = { -1, -1 };
+
+static void paint_page_bg(HDC hdc)
+{
+    if (g_bg_bmp && g_sprite_dc) {
+        HGDIOBJ old = SelectObject(g_sprite_dc, g_bg_bmp);
+        SetStretchBltMode(hdc, HALFTONE);
+        StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
+        SelectObject(g_sprite_dc, old);
+    } else {
+        SelectObject(hdc, g_brBg);
+        PatBlt(hdc, 0, 0, WIN_W, WIN_H, PATCOPY);
+    }
+}
+static int g_dpi = 96;
+static int g_out_w = WIN_W;
+static int g_out_h = WIN_H;
 
 static const COLORREF GEM_COLOR[GEM_KIND_NUM] = {
     0,
@@ -50,6 +139,11 @@ static const COLORREF GEM_COLOR[GEM_KIND_NUM] = {
 
 static const wchar_t *GEM_GLYPH[GEM_KIND_NUM] = {
     L"", L"R", L"G", L"Y", L"P", L"B", L"彩", L"横", L"竖"
+};
+
+static const wchar_t *GEM_NAME[GEM_KIND_NUM] = {
+    L"空白", L"红宝石", L"绿宝石", L"黄宝石", L"紫宝石", L"蓝宝石",
+    L"彩虹", L"横特效", L"竖特效"
 };
 
 /* ---------------- 动画状态 ---------------- */
@@ -81,6 +175,22 @@ static void set_msg_utf8(const char *utf8)
 {
     MultiByteToWideChar(CP_UTF8, 0, utf8, -1, g_msg, 159);
     g_msg[159] = 0;
+}
+
+static void set_shop_msg(const wchar_t *s)
+{
+    wcsncpy(g_shop_msg, s, 159);
+    g_shop_msg[159] = 0;
+}
+
+/* B 的关卡名用 UTF-8，Win32 的 DrawTextW 要 UTF-16，在两者之间转换。 */
+static void utf8_to_wide(const char *utf8, wchar_t *out, int cap)
+{
+    if (!out || cap <= 0) return;
+    out[0] = 0;
+    if (!utf8 || !*utf8) return;
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out, cap) <= 0) out[0] = 0;
+    out[cap - 1] = 0;
 }
 
 static void cell_to_xy(int r, int c, int *x, int *y)
@@ -345,27 +455,44 @@ static void draw_rainbow_glow(HDC hdc, int x, int y, int inset)
     for (int i = 0; i < 5; ++i) DeleteObject(pens[i]);
 }
 
+/* 五颗普通宝石的切面图（assets/gem_*.bmp），底色调成和棋盘底板一致，
+   这样缩放、下落、裁剪时不用额外处理透明通道。 */
+static void draw_gem_sprite(HDC hdc, int base, int x, int y, int size)
+{
+    HGDIOBJ old;
+    if (!g_sprite_dc || base < GEM_R || base > GEM_B || !g_gem_bmp[base]) return;
+    if (size < 8) size = 8;
+    old = SelectObject(g_sprite_dc, g_gem_bmp[base]);
+    SetStretchBltMode(hdc, HALFTONE);
+    StretchBlt(hdc, x, y, size, size, g_sprite_dc, 0, 0, 111, 111, SRCCOPY);
+    SelectObject(g_sprite_dc, old);
+}
+
 static void draw_gem_at(HDC hdc, cell_t pos, gem_t marker, int x, int y,
                         int shrink, int force_glow)
 {
     gem_t base;
     fx_kind_t fx;
     const wchar_t *glyph;
-    int idx, inset;
+    int idx, inset, has_sprite = 0;
     HBRUSH br;
 
     gem_visual(pos, marker, &base, &fx, &glyph);
     idx = (base >= 0 && base < GEM_KIND_NUM) ? base : GEM_EMPTY;
-    br = g_brGem[idx];
-    if (base == GEM_EMPTY) {
-        br = (HBRUSH)GetStockObject(DC_BRUSH);
-        SetDCBrushColor(hdc, RGB(235, 238, 242));
-    }
-
     inset = PAD + shrink;
     if (inset > CELL / 2 - 5) inset = CELL / 2 - 5;
-    draw_round_rect(hdc, x + inset, y + inset,
-                    CELL - 2 * inset, CELL - 2 * inset, br);
+    if (base >= GEM_R && base <= GEM_B && g_gem_bmp[base] && g_sprite_dc) {
+        draw_gem_sprite(hdc, (int)base, x + shrink, y + shrink, CELL - 2 * shrink);
+        has_sprite = 1;
+    } else {
+        br = g_brGem[idx];
+        if (base == GEM_EMPTY) {
+            br = (HBRUSH)GetStockObject(DC_BRUSH);
+            SetDCBrushColor(hdc, RGB(246, 238, 221));
+        }
+        draw_round_rect(hdc, x + inset, y + inset,
+                        CELL - 2 * inset, CELL - 2 * inset, br);
+    }
 
     if (fx != FX_NONE || marker >= GEM_CROSS || force_glow) {
         int row_fx  = (fx == FX_ROW) || (fx == FX_NONE && marker == GEM_ROW);
@@ -383,11 +510,11 @@ static void draw_gem_at(HDC hdc, cell_t pos, gem_t marker, int x, int y,
         if (row_fx)      draw_fx_chevrons(hdc, x, y, inset, 1);
         else if (col_fx) draw_fx_chevrons(hdc, x, y, inset, 0);
         SelectObject(hdc, g_fFx);
-    } else {
+    } else if (!has_sprite) {
         SelectObject(hdc, g_fLetter);
     }
 
-    if (shrink < 18) {
+    if (!has_sprite && shrink < 18) {
         COLORREF tc = (base == GEM_Y) ? RGB(80, 55, 0) : RGB(255, 255, 255);
         if (force_glow) tc = RGB(255, 240, 120);
         draw_text(hdc, glyph, x, y, CELL, CELL,
@@ -417,6 +544,8 @@ static void draw_fall_trail(HDC hdc, cell_t pos, gem_t marker,
 
     gem_visual(pos, marker, &base, &fx, &glyph);
     idx = (base >= 0 && base < GEM_KIND_NUM) ? base : GEM_EMPTY;
+    /* 普通宝石改用切面图后，旧版的纯色拖影会显得格格不入，直接不画。 */
+    if (base >= GEM_R && base <= GEM_B && g_gem_bmp[base]) return;
     inset = PAD + 10 + level * 5;
     if (inset > CELL / 2 - 6) inset = CELL / 2 - 6;
 
@@ -596,7 +725,7 @@ static void draw_current_board(HDC hdc)
     }
 
     if (g_sel_r >= 0 && g_sel_c >= 0)
-        draw_frame(hdc, g_sel_r, g_sel_c, RGB(11, 59, 111), 4, 1);
+        draw_frame(hdc, g_sel_r, g_sel_c, RGB(94, 67, 158), 4, 1);
 
     if (g_hint_a.r >= 0 && g_hint_b.r >= 0 && ((GetTickCount() / 180) & 1)) {
         COLORREF hc = RGB(255, 170, 0);
@@ -605,17 +734,606 @@ static void draw_current_board(HDC hdc)
     }
 }
 
+/* ============================================================
+   关卡图页（v0.8）
+   节点顺序、后继关系、名字全部从 B 的 levelmap 接口读取；
+   解锁状态、最佳成绩、小红果全部从 C 的 profile_t 读取。
+   UI 只保存“节点画在底图的哪里”，不复制关卡规则。
+   ============================================================ */
+static int g_hover_level = -1;
+
+static void map_node_xy(int id, int *x, int *y)
+{
+    /* 按校园地图参考图上 10 个地标的相对位置换算，千分比避免浮点。 */
+    static const int px[LEVELMAP_NODE_COUNT] = {
+        142, 204, 379, 526, 716, 648, 616, 763, 763, 889
+    };
+    static const int py[LEVELMAP_NODE_COUNT] = {
+        478, 339, 488, 539, 147, 635, 713, 638, 729, 678
+    };
+    *x = MAP_X + MAP_W * px[id] / 1000;
+    *y = MAP_Y + MAP_H * py[id] / 1000;
+}
+
+static int hit_map_node(int x, int y)
+{
+    for (int id = 0; id < LEVELMAP_NODE_COUNT; ++id) {
+        int nx, ny, dx, dy;
+        map_node_xy(id, &nx, &ny);
+        dx = x - nx;
+        dy = y - ny;
+        if (dx * dx + dy * dy <= 33 * 33) return id;
+    }
+    return -1;
+}
+
+/* 未解锁关卡的小锁标记：奶白小圆牌上画一把棕色小挂锁。 */
+static void draw_lock_badge(HDC hdc, int cx, int cy)
+{
+    const int r = 15;
+    HPEN edge = CreatePen(PS_SOLID, 3, RGB(96, 64, 46));
+    HPEN shackle_pen = CreatePen(PS_SOLID, 3, RGB(96, 64, 46));
+    HBRUSH cream = CreateSolidBrush(RGB(255, 246, 222));
+    HBRUSH body_brush = CreateSolidBrush(RGB(116, 78, 54));
+    HBRUSH keyhole_brush = CreateSolidBrush(RGB(255, 243, 212));
+    HGDIOBJ old_brush = SelectObject(hdc, cream);
+    HGDIOBJ old_pen = SelectObject(hdc, edge);
+
+    Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
+
+    /* 锁梁 */
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    SelectObject(hdc, shackle_pen);
+    RoundRect(hdc, cx - 7, cy - 12, cx + 7, cy + 2, 12, 12);
+
+    /* 锁身 */
+    SelectObject(hdc, body_brush);
+    SelectObject(hdc, GetStockObject(NULL_PEN));
+    RoundRect(hdc, cx - 10, cy - 3, cx + 10, cy + 10, 5, 5);
+
+    /* 钥匙孔 */
+    SelectObject(hdc, keyhole_brush);
+    Ellipse(hdc, cx - 2, cy + 1, cx + 2, cy + 5);
+
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+    DeleteObject(keyhole_brush);
+    DeleteObject(body_brush);
+    DeleteObject(cream);
+    DeleteObject(shackle_pen);
+    DeleteObject(edge);
+}
+
+static void draw_map_node(HDC hdc, int id, int hovered)
+{
+    int x = 0, y = 0;
+    int unlocked = g_profile.levels[id].unlocked != 0;
+    int best = g_profile.levels[id].best_stars;
+    map_node_xy(id, &x, &y);
+
+    /* 十关全部用同一套圆牌：同尺寸、同配色、同棕色描边，只显示数字。 */
+    if (unlocked && (best == 0 || hovered)) {
+        int rx = 32, ry = 32;
+        if (best == 0) {
+            /* 16ms 定时器在重绘：让当前可挑战关卡的描边轻轻呼吸。 */
+            DWORD phase = GetTickCount() % 1400;
+            int beat = (int)(phase < 700 ? phase : 1400 - phase);
+            rx += beat * 2 / 700;
+            ry += beat * 2 / 700;
+        }
+        HPEN edge = CreatePen(PS_SOLID, hovered ? 6 : 5, RGB(255, 252, 224));
+        HPEN core = CreatePen(PS_SOLID, hovered ? 3 : 2, RGB(255, 188, 40));
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        HGDIOBJ oldPen = SelectObject(hdc, edge);
+        Ellipse(hdc, x - rx, y - ry, x + rx, y + ry);
+        SelectObject(hdc, core);
+        Ellipse(hdc, x - rx + 2, y - ry + 2, x + rx - 2, y + ry - 2);
+        SelectObject(hdc, oldPen);
+        SelectObject(hdc, oldBrush);
+        DeleteObject(core);
+        DeleteObject(edge);
+    }
+
+    {
+        HBRUSH outer = CreateSolidBrush(RGB(255, 248, 229));
+        HPEN outer_pen = CreatePen(PS_SOLID, 3, RGB(96, 64, 46));
+        HBRUSH fill = CreateSolidBrush(unlocked ? RGB(250, 203, 87) : RGB(215, 205, 189));
+        HBRUSH inner = CreateSolidBrush(unlocked ? RGB(255, 224, 119) : RGB(230, 221, 207));
+        HGDIOBJ old_brush = SelectObject(hdc, outer);
+        HGDIOBJ old_pen = SelectObject(hdc, outer_pen);
+        Ellipse(hdc, x - 29, y - 29, x + 29, y + 29);
+        SelectObject(hdc, GetStockObject(NULL_PEN));
+        SelectObject(hdc, fill);
+        Ellipse(hdc, x - 24, y - 24, x + 24, y + 24);
+        SelectObject(hdc, inner);
+        Ellipse(hdc, x - 20, y - 20, x + 20, y + 20);
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
+        DeleteObject(inner);
+        DeleteObject(fill);
+        DeleteObject(outer_pen);
+        DeleteObject(outer);
+    }
+    {
+        wchar_t number[8];
+        swprintf(number, 8, L"%d", id + 1);
+        draw_text(hdc, number, x - 24, y - 24, 48, 48, g_fBig,
+                  unlocked ? RGB(96, 64, 46) : RGB(126, 114, 100),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    if (!unlocked) {
+        /* 锁着的关卡用同款灰化圆牌，并在右下角叠一个小锁。 */
+        draw_lock_badge(hdc, x + 22, y + 20);
+        return;
+    }
+
+    if (unlocked && best >= 1 && best <= META_MAX_STARS) {
+        HBRUSH star_pill = CreateSolidBrush(RGB(255, 249, 225));
+        HPEN star_edge = CreatePen(PS_SOLID, 2, RGB(153, 106, 51));
+        HGDIOBJ old_brush = SelectObject(hdc, star_pill);
+        HGDIOBJ old_pen = SelectObject(hdc, star_edge);
+        RoundRect(hdc, x - 36, y + 27, x + 36, y + 54, 16, 16);
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_brush);
+        DeleteObject(star_edge);
+        DeleteObject(star_pill);
+        for (int i = 0; i < META_MAX_STARS; ++i) {
+            int sx = x - 24 + i * 24;
+            if (i < best) {
+                /* 已得到的星：亮黄色，带棕色描边，奶白底上更醒目。 */
+                for (int oy = -1; oy <= 1; ++oy) {
+                    for (int ox = -1; ox <= 1; ++ox) {
+                        if (ox == 0 && oy == 0) continue;
+                        draw_text(hdc, L"★", sx - 12 + ox, y + 28 + oy, 24, 24,
+                                  g_fStar, RGB(128, 78, 28),
+                                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
+                draw_text(hdc, L"★", sx - 12, y + 28, 24, 24, g_fStar,
+                          RGB(255, 199, 48), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                /* 没拿到的星：保留原来的棕色，表示空位。 */
+                draw_text(hdc, L"★", sx - 12, y + 28, 24, 24, g_fStar,
+                          RGB(124, 65, 12), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        }
+    }
+}
+
+static void paint_map(HDC hdc)
+{
+    wchar_t buf[240], name[80];
+
+    paint_page_bg(hdc);
+
+    if (g_map_bmp) {
+        BITMAP bm;
+        HDC src = CreateCompatibleDC(hdc);
+        HGDIOBJ old = SelectObject(src, g_map_bmp);
+        if (GetObjectW(g_map_bmp, sizeof bm, &bm) != 0) {
+            SetStretchBltMode(hdc, HALFTONE);
+            SetBrushOrgEx(hdc, 0, 0, NULL);
+            StretchBlt(hdc, MAP_X, MAP_Y, MAP_W, MAP_H, src, 0, 0,
+                       bm.bmWidth, bm.bmHeight, SRCCOPY);
+        }
+        SelectObject(src, old);
+        DeleteDC(src);
+    } else {
+        draw_round_rect(hdc, MAP_X, MAP_Y, MAP_W, MAP_H, g_brPanel);
+        draw_text(hdc, L"没有找到 assets\\campus_map.bmp", MAP_X, MAP_Y + 280,
+                  MAP_W, 40, g_fMid, RGB(120, 40, 70),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    {
+        int saved = SaveDC(hdc);
+        IntersectClipRect(hdc, MAP_X, MAP_Y, MAP_X + MAP_W, MAP_Y + MAP_H);
+        for (int id = 0; id < LEVELMAP_NODE_COUNT; ++id)
+            draw_map_node(hdc, id, id == g_hover_level);
+        RestoreDC(hdc, saved);
+    }
+
+    /* 地图铺满整窗；只保留右上角漂浮的玩法、商店、小红果按钮。 */
+    {
+        if (g_map_help_bmp && g_sprite_dc) {
+            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_help_bmp);
+            SetStretchBltMode(hdc, HALFTONE);
+            StretchBlt(hdc, MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H,
+                       g_sprite_dc, 0, 0, 93, 93, SRCCOPY);
+            SelectObject(g_sprite_dc, old);
+            if (g_hover_rules_btn) {
+                HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
+                HGDIOBJ oldPen = SelectObject(hdc, glow);
+                HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                Ellipse(hdc, MAP_RULES_X - 5, MAP_RULES_Y - 5,
+                        MAP_RULES_X + MAP_RULES_W + 5, MAP_RULES_Y + MAP_RULES_H + 5);
+                SelectObject(hdc, oldBrush);
+                SelectObject(hdc, oldPen);
+                DeleteObject(glow);
+            }
+        } else {
+            HBRUSH qbtn = CreateSolidBrush(g_hover_rules_btn
+                ? RGB(150, 123, 206) : RGB(121, 91, 185));
+            draw_round_rect(hdc, MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H, qbtn);
+            DeleteObject(qbtn);
+            draw_text(hdc, L"?", MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H,
+                      g_fMid, RGB(255, 252, 240), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    {
+        if (g_map_shop_bmp && g_sprite_dc) {
+            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_shop_bmp);
+            SetStretchBltMode(hdc, HALFTONE);
+            StretchBlt(hdc, MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H,
+                       g_sprite_dc, 0, 0, 93, 93, SRCCOPY);
+            SelectObject(g_sprite_dc, old);
+            if (g_hover_shop_entry) {
+                HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
+                HGDIOBJ oldPen = SelectObject(hdc, glow);
+                HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                Ellipse(hdc, MAP_SHOP_X - 5, MAP_SHOP_Y - 5,
+                        MAP_SHOP_X + MAP_SHOP_W + 5, MAP_SHOP_Y + MAP_SHOP_H + 5);
+                SelectObject(hdc, oldBrush);
+                SelectObject(hdc, oldPen);
+                DeleteObject(glow);
+            }
+        } else {
+            HBRUSH shop_btn = CreateSolidBrush(g_hover_shop_entry
+                ? RGB(79, 151, 96) : RGB(58, 125, 79));
+            draw_round_rect(hdc, MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H, shop_btn);
+            DeleteObject(shop_btn);
+            draw_text(hdc, L"商 店", MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H,
+                      g_fMid, RGB(255, 250, 230), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    {
+        int bx = MAP_BERRY_X, by = MAP_BERRY_Y, bw = MAP_BERRY_W, bh = MAP_BERRY_H;
+        HBRUSH edge = CreateSolidBrush(RGB(99, 64, 46));
+        HBRUSH pill = CreateSolidBrush(RGB(255, 250, 234));
+        draw_round_rect(hdc, bx - 2, by - 2, bw + 4, bh + 4, edge);
+        draw_round_rect(hdc, bx, by, bw, bh, pill);
+        DeleteObject(edge);
+        DeleteObject(pill);
+        if (g_map_berry_bmp && g_sprite_dc) {
+            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_berry_bmp);
+            SetStretchBltMode(hdc, HALFTONE);
+            StretchBlt(hdc, bx + 1, by, 48, 48, g_sprite_dc, 0, 0, 72, 72, SRCCOPY);
+            SelectObject(g_sprite_dc, old);
+            swprintf(buf, 240, L"%d", g_profile.berries);
+            draw_text(hdc, buf, bx + 48, by, bw - 52, bh, g_fBig, RGB(112, 68, 50),
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        } else {
+            swprintf(buf, 240, L"小红果  %d", g_profile.berries);
+            draw_text(hdc, buf, bx + 10, by, bw - 20, bh, g_fMid,
+                      RGB(125, 45, 25), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    /* 底部小浮条：有关卡提示时优先显示提示，否则悬停显示关卡名和最佳星数。 */
+    if (g_msg[0] != 0) {
+        int tx = 190, ty = WIN_H - 64;
+        int tw = WIN_W - 380, th = 34;
+        HBRUSH tip = CreateSolidBrush(RGB(255, 250, 232));
+        draw_round_rect(hdc, tx, ty, tw, th, tip);
+        draw_text(hdc, g_msg, tx + 8, ty, tw - 16, th, g_fMid, RGB(85, 72, 58),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DeleteObject(tip);
+    } else if (g_hover_level >= 0 && g_hover_level < LEVELMAP_NODE_COUNT) {
+        int tx = 140, ty = WIN_H - 62;
+        int tw = 700, th = 32;
+        HBRUSH tip = CreateSolidBrush(RGB(255, 252, 239));
+        draw_round_rect(hdc, tx, ty, tw, th, tip);
+        int id = g_hover_level;
+        utf8_to_wide(levelmap_name(id), name, 80);
+        if (g_profile.levels[id].unlocked)
+            swprintf(buf, 240, L"%ls   ★%d", name, g_profile.levels[id].best_stars);
+        else
+            swprintf(buf, 240, L"%ls   尚未解锁", name);
+        draw_text(hdc, buf, tx + 8, ty, tw - 16, th, g_fMid, RGB(78, 86, 48),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DeleteObject(tip);
+    }
+    draw_text(hdc, L"v1.0", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+              RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+}
+
+/* ============================================================
+   商店页（v1.0）
+   商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
+   界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
+   ============================================================ */
+static int hit_map_shop_entry(int x, int y)
+{
+    return x >= MAP_SHOP_X && x < MAP_SHOP_X + MAP_SHOP_W
+        && y >= MAP_SHOP_Y && y < MAP_SHOP_Y + MAP_SHOP_H;
+}
+
+static int hit_map_rules_button(int x, int y)
+{
+    return x >= MAP_RULES_X && x < MAP_RULES_X + MAP_RULES_W
+        && y >= MAP_RULES_Y && y < MAP_RULES_Y + MAP_RULES_H;
+}
+
+static int hit_rules_back_button(int x, int y)
+{
+    return x >= RULES_BACK_X && x < RULES_BACK_X + RULES_BACK_W
+        && y >= RULES_BACK_Y && y < RULES_BACK_Y + RULES_BACK_H;
+}
+
+static int hit_shop_back_button(int x, int y)
+{
+    return x >= SHOP_BACK_X && x < SHOP_BACK_X + SHOP_BACK_W
+        && y >= SHOP_BACK_Y && y < SHOP_BACK_Y + SHOP_BACK_H;
+}
+
+static int hit_shop_buy_button(int x, int y)
+{
+    for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
+        int cx = SHOP_CARD_X0 + id * (SHOP_CARD_W + SHOP_CARD_GAP);
+        int bx = cx + 30, by = SHOP_CARD_Y + SHOP_CARD_H - 72;
+        if (x >= bx && x < bx + SHOP_CARD_W - 60
+            && y >= by && y < by + 48)
+            return id;
+    }
+    return -1;
+}
+
+static void draw_berry_icon(HDC hdc, int cx, int cy, int r)
+{
+    if (g_map_berry_bmp && g_sprite_dc) {
+        HGDIOBJ old = SelectObject(g_sprite_dc, g_map_berry_bmp);
+        SetStretchBltMode(hdc, HALFTONE);
+        StretchBlt(hdc, cx - r, cy - r, r * 2, r * 2,
+                   g_sprite_dc, 0, 0, 72, 72, SRCCOPY);
+        SelectObject(g_sprite_dc, old);
+        return;
+    }
+    HBRUSH red = CreateSolidBrush(RGB(222, 68, 82));
+    HBRUSH shine = CreateSolidBrush(RGB(255, 190, 185));
+    HGDIOBJ oldBrush = SelectObject(hdc, red);
+    HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+    Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
+    SelectObject(hdc, shine);
+    Ellipse(hdc, cx - r * 3 / 5, cy - r * 3 / 5,
+            cx - r / 5, cy - r / 5);
+    SelectObject(hdc, oldPen);
+    SelectObject(hdc, oldBrush);
+    DeleteObject(shine);
+    DeleteObject(red);
+}
+
+static void paint_shop(HDC hdc)
+{
+    static const COLORREF card_bg[SHOP_ITEM_KINDS] = {
+        RGB(235, 246, 252), RGB(255, 243, 222), RGB(244, 238, 252)
+    };
+    static const COLORREF accent[SHOP_ITEM_KINDS] = {
+        RGB(57, 139, 184), RGB(210, 124, 35), RGB(120, 91, 177)
+    };
+    wchar_t buf[240], name[80], glyph[2];
+
+    paint_page_bg(hdc);
+
+    /* 顶部：标题、说明、返回按钮、钱包 */
+    draw_text(hdc, L"小红果商店", 40, 15, 290, 56, g_fBig,
+              RGB(42, 86, 52), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw_text(hdc, L"通关攒果 · 兑换道具", 294, 30, 310, 32, g_fSmall,
+              RGB(112, 108, 82), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    {
+        wchar_t *label = (g_shop_return == SCR_MAP) ? L"← 返回地图" : L"← 返回游戏";
+        HBRUSH back = CreateSolidBrush(g_hover_back ? RGB(229, 239, 217) : RGB(240, 242, 226));
+        draw_round_rect(hdc, SHOP_BACK_X, SHOP_BACK_Y, SHOP_BACK_W, SHOP_BACK_H, back);
+        DeleteObject(back);
+        draw_text(hdc, label, SHOP_BACK_X, SHOP_BACK_Y,
+                  SHOP_BACK_W, SHOP_BACK_H, g_fMid, RGB(66, 96, 62),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    {
+        int bx = 752, by = 23, bw = 188, bh = 40;
+        HBRUSH pill = CreateSolidBrush(RGB(255, 250, 234));
+        draw_round_rect(hdc, bx, by, bw, bh, pill);
+        DeleteObject(pill);
+        draw_berry_icon(hdc, bx + 22, by + 20, 16);
+        swprintf(buf, 240, L"小红果  %d", g_profile.berries);
+        draw_text(hdc, buf, bx + 44, by, bw - 48, bh, g_fMid,
+                  RGB(124, 48, 30), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+    {
+        HBRUSH line = CreateSolidBrush(RGB(208, 184, 112));
+        RECT lr = { 40, 96, WIN_W - 40, 98 };
+        FillRect(hdc, &lr, line);
+        DeleteObject(line);
+    }
+
+    /* 表驱动：商品名、价格、库存都从 SHOP_ITEMS[ id ] / profile.items[ id ] 取。 */
+    for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
+        int x = SHOP_CARD_X0 + id * (SHOP_CARD_W + SHOP_CARD_GAP);
+        int y = SHOP_CARD_Y;
+        int can_buy = shop_can_buy(&g_profile, id);
+        int hovered = (g_hover_buy == id && can_buy);
+        HBRUSH shadow = CreateSolidBrush(RGB(233, 224, 201));
+        HBRUSH border = CreateSolidBrush(accent[id]);
+        HBRUSH fill = CreateSolidBrush(card_bg[id]);
+        HGDIOBJ oldBrush, oldPen;
+        int cx = x + SHOP_CARD_W / 2;
+        int cy = y + 80;
+        int bx = x + 30, by = y + SHOP_CARD_H - 72;
+
+        draw_round_rect(hdc, x + 4, y + 6, SHOP_CARD_W, SHOP_CARD_H, shadow);
+        draw_round_rect(hdc, x - 1, y - 1, SHOP_CARD_W + 2, SHOP_CARD_H + 2, border);
+        draw_round_rect(hdc, x, y, SHOP_CARD_W, SHOP_CARD_H, fill);
+        DeleteObject(shadow);
+
+        /* 大图标用商品名的第一个字，加新商品时不必另写一套图标代码。 */
+        utf8_to_wide(SHOP_ITEMS[id].name, name, 80);
+        glyph[0] = name[0];
+        glyph[1] = 0;
+        if (g_shop_icon_bmp[id] && g_sprite_dc) {
+            /* 提示券、锤子、洗牌券分别用独立插画图标；洗牌券是三张自绘牌面。 */
+            oldBrush = SelectObject(g_sprite_dc, g_shop_icon_bmp[id]);
+            SetStretchBltMode(hdc, HALFTONE);
+            StretchBlt(hdc, cx - 68, cy - 72, 136, 136,
+                       g_sprite_dc, 0, 0, 204, 204, SRCCOPY);
+            SelectObject(g_sprite_dc, oldBrush);
+        } else {
+            oldBrush = SelectObject(hdc, border);
+            oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+            Ellipse(hdc, cx - 46, cy - 46, cx + 46, cy + 46);
+            SelectObject(hdc, oldPen);
+            SelectObject(hdc, oldBrush);
+            draw_text(hdc, glyph, cx - 42, cy - 43, 84, 86, g_fBig, RGB(255, 255, 255),
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        draw_text(hdc, name, x + 12, y + 135, SHOP_CARD_W - 24, 44, g_fBig,
+                  RGB(47, 70, 54), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        swprintf(buf, 240, L"%d 小红果", SHOP_ITEMS[id].price);
+        draw_text(hdc, buf, x + 20, y + 222, SHOP_CARD_W - 40, 42, g_fBig,
+                  accent[id], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        swprintf(buf, 240, L"已有  ×%d", g_profile.items[id]);
+        draw_text(hdc, buf, x + 20, y + 286, SHOP_CARD_W - 40, 34, g_fMid,
+                  RGB(83, 80, 67), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+        {
+            HBRUSH btn = CreateSolidBrush(can_buy
+                ? (hovered ? RGB(75, 154, 99) : RGB(56, 128, 82))
+                : RGB(222, 222, 216));
+            draw_round_rect(hdc, bx, by, SHOP_CARD_W - 60, 48, btn);
+            DeleteObject(btn);
+            draw_text(hdc, can_buy ? L"购 买" : L"余额不足", bx, by,
+                      SHOP_CARD_W - 60, 48, g_fMid,
+                      can_buy ? RGB(255, 255, 255) : RGB(148, 147, 140),
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        DeleteObject(fill);
+        DeleteObject(border);
+    }
+
+    /* 底部提示条 */
+    {
+        HBRUSH msg_bg = CreateSolidBrush(RGB(252, 238, 195));
+        draw_round_rect(hdc, 40, 604, WIN_W - 80, 54, msg_bg);
+        DeleteObject(msg_bg);
+        draw_text(hdc, g_shop_msg, 60, 604, WIN_W - 120, 54, g_fMid,
+                  RGB(100, 75, 20),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    draw_text(hdc, L"v1.0", WIN_W - 90, WIN_H - 30, 50, 20,
+              g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+}
+
+/* ============================================================
+   玩法页：把规则集中到一张独立的“校内公告板”，游戏页和商店页不再贴长说明。
+   ============================================================ */
+static void paint_rules(HDC hdc)
+{
+    static const COLORREF tone[4] = {
+        RGB(223, 146, 52), RGB(68, 147, 102), RGB(121, 91, 185), RGB(60, 143, 180)
+    };
+    static const wchar_t *titles[4] = {
+        L"换一换", L"连出大招", L"闯关得星", L"赚果换道具"
+    };
+    static const wchar_t *lines[4] = {
+        L"点两颗相邻宝石\n凑成三连",
+        L"四连出直线\n五连出彩虹",
+        L"剩步越多星越多\n最多三颗星",
+        L"星星换小红果\n小红果逛商店"
+    };
+
+    paint_page_bg(hdc);
+    draw_text(hdc, L"怎么玩？", 52, 16, 420, 60, g_fTitle, RGB(69, 48, 115),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw_text(hdc, L"看四张卡片就懂啦", 330, 32, 420, 32, g_fSmall, RGB(124, 113, 94),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    {
+        HBRUSH back = CreateSolidBrush(g_hover_back ? RGB(255, 232, 172) : RGB(250, 239, 211));
+        draw_round_rect(hdc, RULES_BACK_X, RULES_BACK_Y, RULES_BACK_W, RULES_BACK_H, back);
+        DeleteObject(back);
+        draw_text(hdc, L"← 返回", RULES_BACK_X, RULES_BACK_Y, RULES_BACK_W, RULES_BACK_H,
+                  g_fMid, RGB(92, 73, 125), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    for (int id = 0; id < 4; ++id) {
+        int x = 44 + (id % 2) * 458;
+        int y = 104 + (id / 2) * 236;
+        int cw = 434, ch = 214;
+        HBRUSH shadow = CreateSolidBrush(RGB(214, 203, 175));
+        HBRUSH border = CreateSolidBrush(tone[id]);
+        draw_round_rect(hdc, x + 4, y + 6, cw, ch, shadow);
+        DeleteObject(shadow);
+        draw_round_rect(hdc, x - 2, y - 2, cw + 4, ch + 4, border);
+        draw_round_rect(hdc, x, y, cw, ch, g_brPanel);
+        DeleteObject(border);
+
+        if (id == 0) {
+            draw_gem_sprite(hdc, GEM_B, x + 12, y + 71, 78);
+            draw_gem_sprite(hdc, GEM_Y, x + 52, y + 67, 82);
+        } else if (id == 1) {
+            draw_gem_sprite(hdc, GEM_P, x + 23, y + 52, 108);
+        } else if (id == 2) {
+            draw_text(hdc, L"★", x + 38, y + 46, 112, 112, g_fStarBig,
+                      RGB(232, 155, 24), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        } else {
+            HBRUSH icon_bg = CreateSolidBrush(RGB(255, 250, 234));
+            draw_round_rect(hdc, x + 34, y + 62, 96, 96, icon_bg);
+            DeleteObject(icon_bg);
+            draw_berry_icon(hdc, x + 80, y + 104, 38);
+        }
+
+        draw_text(hdc, titles[id], x + 160, y + 32, cw - 180, 48, g_fBig,
+                  RGB(69, 48, 115), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        draw_text(hdc, lines[id], x + 162, y + 90, cw - 184, 96, g_fMid,
+                  RGB(100, 86, 67), DT_LEFT | DT_TOP | DT_WORDBREAK);
+    }
+
+    {
+        HBRUSH keys = CreateSolidBrush(RGB(255, 250, 234));
+        draw_round_rect(hdc, 66, 594, WIN_W - 132, 48, keys);
+        DeleteObject(keys);
+        draw_text(hdc, L"Z 撤销 · H 提示 · R 重开 · B 商店 · S 存档 · L 读档 · Esc 返回",
+                  84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    draw_text(hdc, L"v1.0", WIN_W - 100, WIN_H - 30, 60, 20,
+              g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+}
+
 static void paint(HDC hdc)
 {
     wchar_t buf[160];
 
-    SelectObject(hdc, g_brBg);
-    PatBlt(hdc, 0, 0, WIN_W, WIN_H, PATCOPY);
+    if (g_screen == SCR_MAP) {
+        paint_map(hdc);
+        return;
+    }
+    if (g_screen == SCR_SHOP) {
+        paint_shop(hdc);
+        return;
+    }
+    if (g_screen == SCR_RULES) {
+        paint_rules(hdc);
+        return;
+    }
 
-    draw_text(hdc, L"宝石消消乐", BOARD_X, 24, 400, 50, g_fTitle, RGB(11, 59, 111), DT_LEFT | DT_VCENTER);
-    draw_text(hdc, L"数据结构综合实训 · 专题 06", BOARD_X + 320, 40, 420, 30, g_fSmall,
-              RGB(90, 110, 120), DT_RIGHT | DT_VCENTER);
+    paint_page_bg(hdc);
 
+    draw_text(hdc, L"宝石消消乐", BOARD_X, 24, 400, 50, g_fTitle, RGB(69, 48, 115), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"校园宝石大冒险", BOARD_X + 430, 40, 310, 30, g_fMid,
+              RGB(124, 103, 150), DT_RIGHT | DT_VCENTER);
+
+    {
+        HBRUSH frame = CreateSolidBrush(RGB(214, 169, 83));
+        draw_round_rect(hdc, BOARD_X - 11, BOARD_Y - 11,
+                        CELL * BOARD_COLS + 22, CELL * BOARD_ROWS + 22, frame);
+        DeleteObject(frame);
+    }
     draw_round_rect(hdc, BOARD_X - 8, BOARD_Y - 8, CELL * BOARD_COLS + 16, CELL * BOARD_ROWS + 16,
                     g_brPanel);
     draw_current_board(hdc);
@@ -625,70 +1343,170 @@ static void paint(HDC hdc)
     int py = BOARD_Y;
     int pw = WIN_W - px - 24;
 
-    draw_text(hdc, L"得分", px, py, pw, 24, g_fSmall, RGB(100, 115, 125), DT_LEFT);
+    {
+        HBRUSH edge = CreateSolidBrush(RGB(214, 169, 83));
+        draw_round_rect(hdc, px - 16, py - 12, pw + 32, 638, edge);
+        DeleteObject(edge);
+        draw_round_rect(hdc, px - 12, py - 8, pw + 24, 630, g_brPanel);
+        py += 8;
+    }
+    draw_text(hdc, L"得分", px, py, 150, 22, g_fSmall, RGB(126, 114, 94), DT_LEFT);
     swprintf(buf, 160, L"%d", g.score);
-    draw_text(hdc, buf, px, py + 22, pw, 44, g_fBig, RGB(11, 59, 111), DT_LEFT);
-
-    py += 84;
-    draw_text(hdc, L"剩余步数", px, py, pw, 24, g_fSmall, RGB(100, 115, 125), DT_LEFT);
+    draw_text(hdc, buf, px, py + 18, 150, 48, g_fBig, RGB(106, 73, 166),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw_text(hdc, L"步数", px + 160, py, pw - 160, 22, g_fSmall, RGB(126, 114, 94), DT_LEFT);
     swprintf(buf, 160, L"%d", g.moves_left);
-    draw_text(hdc, buf, px, py + 22, pw, 44, g_fBig, RGB(11, 59, 111), DT_LEFT);
+    draw_text(hdc, buf, px + 160, py + 18, pw - 160, 48, g_fBig, RGB(54, 118, 82),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    py += 84;
+    py += 82;
     int cur = 0, need = 0;
     controller_progress(&g, &cur, &need);
-    if (g.goal == GOAL_COLLECT) swprintf(buf, 160, L"目标：收集 %ls × %d", GEM_GLYPH[g.target_gem], need);
-    else swprintf(buf, 160, L"目标：得分 %d", need);
-    draw_text(hdc, buf, px, py, pw, 26, g_fSmall, RGB(100, 115, 125), DT_LEFT);
+    if (g.goal == GOAL_COLLECT) swprintf(buf, 160, L"收集 %ls × %d", GEM_NAME[g.target_gem], need);
+    else swprintf(buf, 160, L"得分目标 %d", need);
+    draw_text(hdc, buf, px, py, pw - 100, 26, g_fMid, RGB(94, 80, 64),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    swprintf(buf, 160, L"%d / %d", cur, need);
+    draw_text(hdc, buf, px + pw - 110, py, 110, 26, g_fSmall, RGB(126, 114, 94),
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-    RECT bar = { px, py + 32, px + pw, py + 48 };
-    HBRUSH bbar = CreateSolidBrush(RGB(222, 230, 236));
-    FillRect(hdc, &bar, bbar);
-    DeleteObject(bbar);
     int ratio = need > 0 ? (cur * 100 / need) : 0;
     if (ratio > 100) ratio = 100;
     if (ratio < 0) ratio = 0;
-    RECT fill = { px, py + 32, px + pw * ratio / 100, py + 48 };
-    HBRUSH bfill = CreateSolidBrush(RGB(26, 160, 184));
-    FillRect(hdc, &fill, bfill);
-    DeleteObject(bfill);
-    swprintf(buf, 160, L"%d / %d", cur, need);
-    draw_text(hdc, buf, px, py + 54, pw, 22, g_fSmall, RGB(100, 115, 125), DT_LEFT);
+    {
+        HBRUSH track = CreateSolidBrush(RGB(228, 218, 198));
+        draw_round_rect(hdc, px, py + 32, pw, 16, track);
+        DeleteObject(track);
+        if (ratio > 0) {
+            int saved = SaveDC(hdc);
+            int fw = pw * ratio / 100;
+            HBRUSH bfill = CreateSolidBrush(RGB(119, 91, 186));
+            IntersectClipRect(hdc, px, py + 30, px + fw, py + 50);
+            draw_round_rect(hdc, px, py + 32, pw, 16, bfill);
+            RestoreDC(hdc, saved);
+            DeleteObject(bfill);
+        }
+    }
 
-    py += 104;
-    HBRUSH bmsg = CreateSolidBrush(RGB(234, 244, 247));
-    RECT mr = { px - 8, py - 6, px + pw + 8, py + 62 };
-    FillRect(hdc, &mr, bmsg);
-    DeleteObject(bmsg);
-    draw_text(hdc, g_msg, px, py, pw, 56, g_fMid, RGB(20, 70, 90),
-              DT_LEFT | DT_VCENTER | DT_WORDBREAK);
+    py += 76;
+    {
+        HBRUSH bmsg = CreateSolidBrush(RGB(237, 246, 229));
+        draw_round_rect(hdc, px - 6, py, pw + 12, 58, bmsg);
+        DeleteObject(bmsg);
+        draw_text(hdc, g_msg, px + 2, py, pw - 4, 58, g_fMid, RGB(48, 78, 55),
+                  DT_LEFT | DT_VCENTER | DT_WORDBREAK);
+    }
 
-    py += 90;
-    draw_text(hdc, L"操作说明", px, py, pw, 24, g_fSmall, RGB(100, 115, 125), DT_LEFT);
-    py += 28;
-    draw_text(hdc, L"鼠标：点相邻两颗宝石交换", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
-    py += 24;
-    draw_text(hdc, L"Z：撤销一步　　H：提示", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
-    py += 24;
-    draw_text(hdc, L"R：重开本关　1/2/3：选关", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
-    py += 24;
-    draw_text(hdc, L"S：保存进度　L：读取进度", px, py, pw, 22, g_fSmall, RGB(60, 80, 90), DT_LEFT);
-    py += 30;
-    draw_text(hdc, L"特效宝石：横竖箭头抖动 · 炸弹金光上浮", px, py, pw, 22, g_fSmall, RGB(150, 115, 20), DT_LEFT);
+    /* 留白处放一颗大紫星；说明改成三行短句，不再堆一大段操作手册。 */
+    draw_gem_sprite(hdc, GEM_P, px + pw / 2 - 53, py + 72, 106);
 
-    draw_text(hdc, L"v0.5.3", BOARD_X, WIN_H - 26, 120, 20, g_fSmall, RGB(150, 160, 170), DT_LEFT | DT_VCENTER);
+    {
+        /* 快捷键做成九宫格糖果键帽：每格一个完整动作，颜色区分，不再排成说明文。 */
+        static const struct { const wchar_t *text; COLORREF color; } keys[8] = {
+            { L"Z  撤销",   RGB(126, 94, 186) },
+            { L"H  提示",   RGB(208, 132, 42) },
+            { L"R  重开",   RGB(54, 137, 95) },
+            { L"Esc 地图",  RGB(58, 135, 174) },
+            { L"B  商店",   RGB(190, 86, 121) },
+            { L"F1 玩法",   RGB(101, 106, 181) },
+            { L"S  存档",   RGB(42, 133, 135) },
+            { L"L  读档",   RGB(133, 95, 172) }
+        };
+        int cw = 97, ch = 31, gap = 6;
+        int hx = px, hy = BOARD_Y + CELL * BOARD_ROWS - 114;
+        for (int i = 0; i < 8; ++i) {
+            int x = hx + (i % 3) * (cw + gap);
+            int y = hy + (i / 3) * (ch + 5);
+            HBRUSH shade = CreateSolidBrush(RGB(214, 202, 174));
+            HBRUSH bg = CreateSolidBrush(keys[i].color);
+            draw_round_rect(hdc, x + 1, y + 2, cw, ch, shade);
+            draw_round_rect(hdc, x, y, cw, ch, bg);
+            DeleteObject(shade);
+            DeleteObject(bg);
+            draw_text(hdc, keys[i].text, x, y, cw, ch, g_fSmall,
+                      RGB(255, 252, 240), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    draw_text(hdc, L"v1.0", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
+        level_result_t rr;
         RECT all = { BOARD_X - 8, BOARD_Y - 8, BOARD_X + CELL * BOARD_COLS + 8, BOARD_Y + CELL * BOARD_ROWS + 8 };
-        HBRUSH dim = CreateSolidBrush(RGB(30, 40, 50));
+        HBRUSH dim = CreateSolidBrush(RGB(42, 33, 63));
+        int px = 76, py = 156, pw = 500, ph = 408;
+        HBRUSH edge = CreateSolidBrush(RGB(215, 170, 72));
+        HBRUSH paper = CreateSolidBrush(RGB(255, 251, 235));
+        controller_result(&g, &rr);
         FillRect(hdc, &all, dim);
         DeleteObject(dim);
-        int win = (g.score >= g.target_score && g.goal == GOAL_SCORE) ||
-                  (g.collected >= g.target_count && g.goal == GOAL_COLLECT);
-        draw_text(hdc, win ? L"过关！" : L"本局结束", BOARD_X, BOARD_Y + 190, CELL * BOARD_COLS, 70,
-                  g_fBig, win ? RGB(255, 220, 120) : RGB(255, 255, 255), DT_CENTER | DT_VCENTER);
-        draw_text(hdc, L"按 R 重新开始", BOARD_X, BOARD_Y + 270, CELL * BOARD_COLS, 40,
-                  g_fMid, RGB(230, 235, 240), DT_CENTER | DT_VCENTER);
+        draw_round_rect(hdc, px - 4, py - 4, pw + 8, ph + 8, edge);
+        draw_round_rect(hdc, px, py, pw, ph, paper);
+        DeleteObject(paper);
+        DeleteObject(edge);
+
+        if (rr.win) {
+            draw_text(hdc, L"过 关 ！", px, py + 16, pw, 66, g_fBig,
+                      RGB(42, 101, 65), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            for (int i = 0; i < META_MAX_STARS; ++i) {
+                draw_text(hdc, i < g_last_stars ? L"★" : L"☆",
+                          px + pw / 2 - 105 + i * 70, py + 84, 70, 66, g_fStarBig,
+                          i < g_last_stars ? RGB(235, 155, 22) : RGB(214, 204, 183),
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            if (g_last_stars > g_last_best_before && g_last_best_before > 0)
+                swprintf(buf, 160, L"新纪录！最佳成绩 %d 星", g_profile.levels[g.level].best_stars);
+            else
+                swprintf(buf, 160, L"最佳成绩 %d 星", g_profile.levels[g.level].best_stars);
+            draw_text(hdc, buf, px, py + 152, pw, 30, g_fMid, RGB(102, 92, 70),
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            swprintf(buf, 160, L"获得小红果  +%d", g_last_reward);
+            draw_text(hdc, buf, px, py + 190, pw, 50, g_fBig, RGB(188, 78, 42),
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            if (g_last_unlock_count > 0) {
+                wchar_t names[200] = L"";
+                for (int i = 0; i < g_last_unlock_count; ++i) {
+                    wchar_t nm[48];
+                    utf8_to_wide(levelmap_name(g_last_unlocked[i]), nm, 48);
+                    if (i > 0) wcsncat(names, L"、", 199 - wcslen(names));
+                    wcsncat(names, nm, 199 - wcslen(names));
+                }
+                swprintf(buf, 220, L"新关卡解锁：%ls", names);
+                draw_text(hdc, buf, px + 12, py + 242, pw - 24, 34, g_fMid,
+                          RGB(46, 104, 104), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+            if (!g_last_saved) {
+                draw_text(hdc, L"存档失败：本次星级与小红果仅在当前运行有效",
+                          px + 12, py + 278, pw - 24, 26, g_fSmall, RGB(176, 62, 52),
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                draw_text(hdc, L"星级、小红果和解锁进度已保存",
+                          px + 12, py + 278, pw - 24, 26, g_fSmall, RGB(88, 126, 85),
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        } else {
+            draw_text(hdc, L"挑战失败", px, py + 34, pw, 66, g_fBig,
+                      RGB(146, 65, 58), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            draw_text(hdc, L"步数用尽，再试一次吧", px, py + 112, pw, 40, g_fMid,
+                      RGB(105, 94, 76), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            swprintf(buf, 160, L"本局得分  %d", g.score);
+            draw_text(hdc, buf, px, py + 180, pw, 56, g_fBig, RGB(48, 88, 106),
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            {
+                int cur = 0, need = 0;
+                controller_progress(&g, &cur, &need);
+                if (g.goal == GOAL_COLLECT)
+                    swprintf(buf, 160, L"收集进度  %d / %d", cur, need);
+                else
+                    swprintf(buf, 160, L"目标得分  %d", need);
+                draw_text(hdc, buf, px, py + 240, pw, 34, g_fMid, RGB(105, 94, 76),
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
+        }
+        draw_text(hdc, L"R 再玩一次   ·   Esc 返回关卡图", px, py + 326, pw, 36,
+                  g_fMid, RGB(64, 88, 78), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 }
 
@@ -764,6 +1582,228 @@ static void anim_tick(void)
         anim_next_phase();
 }
 
+static void reset_result_state(void)
+{
+    g_result_handled = 0;
+    g_last_stars = 0;
+    g_last_reward = 0;
+    g_last_best_before = 0;
+    g_last_saved = 1;
+    g_last_unlock_count = 0;
+    g_last_unlocked[0] = g_last_unlocked[1] = -1;
+}
+
+/* A 的棋盘快照 + C 的完整对局文本一起保存；两把钥匙各管一半。 */
+static int save_run(void)
+{
+    if (g.state != ST_WAIT) return 0;
+    if (!controller_save(&g, RUN_SAVE_PATH)) return 0;
+    if (!board_save(&g.b, BOARD_SAVE_PATH)) return 0;
+    return 1;
+}
+
+static int load_run(void)
+{
+    game_t tmp;
+    board_t snap;
+    if (!controller_load(&tmp, RUN_SAVE_PATH)) return 0;
+    /* 仅有一半的旧文件、或者两个文件不是同一步，都当作没有有效存档。 */
+    if (!board_load(&snap, BOARD_SAVE_PATH)) return 0;
+    if (memcmp(&tmp.b, &snap, sizeof snap) != 0) return 0;
+    g = tmp;
+    anim_stop();
+    g_sel_r = g_sel_c = -1;
+    g_hint_a.r = g_hint_b.r = -1;
+    g_hover_level = -1;
+    g_hover_shop_entry = 0;
+    g_hover_back = 0;
+    g_hover_buy = -1;
+    g_screen = SCR_PLAY;
+    reset_result_state();
+    return 1;
+}
+
+static void remove_run_save(void)
+{
+    remove(RUN_SAVE_PATH);
+    remove(BOARD_SAVE_PATH);
+}
+
+/* 动画真正播完后，才用 controller_result 结算评级、发果并解锁。 */
+static void settle_if_finished(void)
+{
+    level_result_t r;
+    profile_t old_profile;
+    int stars, reward, saved;
+    wchar_t buf[200];
+
+    if (g_screen != SCR_PLAY || g.state != ST_OVER || g_anim.kind != ANIM_NONE
+        || g_result_handled)
+        return;
+    g_result_handled = 1;
+    g_last_unlocked[0] = g_last_unlocked[1] = -1;
+    g_last_unlock_count = 0;
+    controller_result(&g, &r);
+    if (!r.win) {
+        g_last_stars = 0;
+        g_last_reward = 0;
+        g_last_saved = 1;
+        remove_run_save();
+        set_msg(L"步数用尽啦，按 R 再来一次");
+        return;
+    }
+
+    old_profile = g_profile;
+    stars = meta_rate(r.moves_left, r.moves_total);
+    reward = meta_finish_level(&g_profile, r.level, stars);
+    levelmap_on_clear(&g_profile, r.level);
+    saved = profile_save(&g_profile, PROFILE_SAVE_PATH);
+    g_last_stars = stars;
+    g_last_reward = reward;
+    g_last_best_before = old_profile.levels[r.level].best_stars;
+    g_last_saved = saved;
+    for (int id = 0; id < LEVELMAP_NODE_COUNT && g_last_unlock_count < 2; ++id) {
+        if (!old_profile.levels[id].unlocked && g_profile.levels[id].unlocked)
+            g_last_unlocked[g_last_unlock_count++] = id;
+    }
+    remove_run_save();
+    if (saved)
+        swprintf(buf, 200, L"过关！获得 %d 颗小红果", reward);
+    else
+        swprintf(buf, 200, L"过关！获得 %d 颗小红果，但进度存档失败", reward);
+    set_msg(buf);
+    MessageBeep(MB_ICONASTERISK);
+}
+
+static void begin_level(int level)
+{
+    if (level < 0 || level >= LEVELMAP_NODE_COUNT) return;
+    if (!g_profile.levels[level].unlocked) return;
+    game_new(&g, level, (unsigned)GetTickCount());
+    anim_stop();
+    g_sel_r = g_sel_c = -1;
+    g_hint_a.r = g_hint_b.r = -1;
+    g_hover_level = -1;
+    g_screen = SCR_PLAY;
+    reset_result_state();
+    set_msg(L"点两颗相邻宝石交换");
+    if (!save_run()) set_msg(L"自动存档失败，请检查文件夹");
+}
+
+static void on_map_click(int x, int y)
+{
+    if (hit_map_rules_button(x, y)) {
+        g_rules_return = SCR_MAP;
+        g_screen = SCR_RULES;
+        g_hover_rules_btn = 0;
+        g_hover_back = 0;
+        return;
+    }
+    if (hit_map_shop_entry(x, y)) {
+        g_shop_return = SCR_MAP;
+        g_screen = SCR_SHOP;
+        g_hover_shop_entry = 0;
+        g_hover_buy = -1;
+        g_hover_back = 0;
+        set_shop_msg(L"点「购买」兑换，自动保存进度");
+        return;
+    }
+    int id = hit_map_node(x, y);
+    if (id < 0) return;
+    if (!g_profile.levels[id].unlocked) {
+        set_msg(L"这一关还没有解锁，先通过前面的关卡");
+        return;
+    }
+    begin_level(id);
+}
+
+static void open_shop_from(screen_t from)
+{
+    g_shop_return = from;
+    g_screen = SCR_SHOP;
+    g_hover_shop_entry = 0;
+    g_hover_buy = -1;
+    g_hover_back = 0;
+    set_shop_msg(L"点「购买」兑换，自动保存进度");
+}
+
+static void close_shop(void)
+{
+    g_screen = g_shop_return;
+    g_hover_buy = -1;
+    g_hover_back = 0;
+    g_hover_level = -1;
+}
+
+static void buy_shop_item(int id)
+{
+    profile_t before = g_profile;
+    wchar_t name[80], buf[200];
+
+    if (id < 0 || id >= SHOP_ITEM_KINDS) return;
+    utf8_to_wide(SHOP_ITEMS[id].name, name, 80);
+    if (!shop_can_buy(&g_profile, id) || !shop_buy(&g_profile, id)) {
+        swprintf(buf, 200, L"小红果不够，还差 %d 颗哦", SHOP_ITEMS[id].price - g_profile.berries);
+        set_shop_msg(buf);
+        MessageBeep(MB_ICONHAND);
+        return;
+    }
+    if (!profile_save(&g_profile, PROFILE_SAVE_PATH)) {
+        g_profile = before;   /* 存档失败就回滚，保证界面与磁盘上的档案一致 */
+        set_shop_msg(L"存档失败，这次没买成");
+        MessageBeep(MB_ICONHAND);
+        return;
+    }
+    swprintf(buf, 200, L"%ls +1 · 剩 %d 颗 · 已保存", name, g_profile.berries);
+    set_shop_msg(buf);
+    MessageBeep(MB_OK);
+}
+
+static void on_shop_click(int x, int y)
+{
+    if (hit_shop_back_button(x, y)) {
+        close_shop();
+        return;
+    }
+    int id = hit_shop_buy_button(x, y);
+    if (id >= 0) buy_shop_item(id);
+}
+
+static void on_rules_click(int x, int y)
+{
+    if (hit_rules_back_button(x, y)) {
+        g_screen = g_rules_return;
+        g_hover_back = 0;
+    }
+}
+
+static void on_mouse_move(int x, int y)
+{
+    int old_level = g_hover_level;
+    int old_entry = g_hover_shop_entry;
+    int old_rules = g_hover_rules_btn;
+    int old_back = g_hover_back;
+    int old_buy = g_hover_buy;
+
+    g_hover_level = (g_screen == SCR_MAP) ? hit_map_node(x, y) : -1;
+    g_hover_shop_entry = (g_screen == SCR_MAP) ? hit_map_shop_entry(x, y) : 0;
+    g_hover_rules_btn = (g_screen == SCR_MAP) ? hit_map_rules_button(x, y) : 0;
+    if (g_screen == SCR_SHOP)
+        g_hover_back = hit_shop_back_button(x, y);
+    else if (g_screen == SCR_RULES)
+        g_hover_back = hit_rules_back_button(x, y);
+    else
+        g_hover_back = 0;
+    g_hover_buy = (g_screen == SCR_SHOP) ? hit_shop_buy_button(x, y) : -1;
+    if (g_screen == SCR_MAP && g_hover_level != old_level && g_msg[0] != 0)
+        g_msg[0] = 0;   /* 地图上的提示只是小浮条，鼠标一移动就收起来 */
+
+    if (g_hover_level != old_level || g_hover_shop_entry != old_entry
+        || g_hover_rules_btn != old_rules
+        || g_hover_back != old_back || g_hover_buy != old_buy)
+        InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
 static void on_click(int x, int y)
 {
     int r, c;
@@ -771,7 +1811,7 @@ static void on_click(int x, int y)
 
     if (g_anim.kind != ANIM_NONE) { set_msg(L"动画播放中，请稍候"); return; }
     if (g.state != ST_OVER && g.state != ST_WAIT) { set_msg(L"正在结算，请稍候"); return; }
-    if (g.state == ST_OVER) { set_msg(L"本局已结束，按 R 重开"); return; }
+    if (g.state == ST_OVER) { set_msg(L"本局结束啦，按 R 重开"); return; }
     if (!xy_to_cell(x, y, &r, &c)) return;
 
     g_hint_a.r = g_hint_b.r = -1;
@@ -786,7 +1826,7 @@ static void on_click(int x, int y)
 
         if (!board_adjacent(a, b)) {
             g_sel_r = r; g_sel_c = c;
-            set_msg(L"只能交换相邻的两颗，已改选");
+            set_msg(L"要选相邻的宝石哦，已改选");
             return;
         }
 
@@ -802,7 +1842,7 @@ static void on_click(int x, int y)
         {
             wchar_t buf[160];
             if (tr.status == STATUS_WIN)      set_msg(L"过关！按 R 可以再玩一局");
-            else if (tr.status == STATUS_LOSE) set_msg(L"步数用尽，本局结束");
+            else if (tr.status == STATUS_LOSE) set_msg(L"步数用完啦，按 R 再来");
             else if (tr.round_count > 1) { swprintf(buf, 160, L"连锁 ×%d！本回合 +%d 分", tr.round_count, tr.score_gained); set_msg(buf); }
             else { swprintf(buf, 160, L"消除成功，+%d 分", tr.score_gained); set_msg(buf); }
         }
@@ -815,12 +1855,53 @@ static void on_click(int x, int y)
 
 static void on_key(WPARAM key)
 {
+    settle_if_finished();
+    if (key == VK_F1 && g_anim.kind == ANIM_NONE) {
+        if (g_screen == SCR_RULES) {
+            g_screen = g_rules_return;
+            g_hover_back = 0;
+        } else {
+            g_rules_return = g_screen;
+            g_screen = SCR_RULES;
+            g_hover_rules_btn = 0;
+            g_hover_back = 0;
+        }
+        return;
+    }
+    if (key == VK_ESCAPE) {
+        if (g_anim.kind != ANIM_NONE) return;
+        if (g_screen == SCR_RULES) {
+            g_screen = g_rules_return;
+            g_hover_back = 0;
+            return;
+        }
+        if (g_screen == SCR_SHOP) {
+            close_shop();
+            return;
+        }
+        if (g_screen == SCR_PLAY) {
+            int saved = 1;
+            if (g.state == ST_WAIT) saved = save_run();
+            g_screen = SCR_MAP;
+            g_hover_level = -1;
+            g_sel_r = g_sel_c = -1;
+            g_hint_a.r = g_hint_b.r = -1;
+            set_msg(saved ? L"已返回关卡图" : L"已返回关卡图（未存档）");
+        }
+        return;
+    }
+    if (key == 'B' && g_anim.kind == ANIM_NONE
+        && (g_screen == SCR_MAP || g_screen == SCR_PLAY)) {
+        open_shop_from(g_screen);
+        return;
+    }
+    if (g_screen != SCR_PLAY) return;
     if (g_anim.kind != ANIM_NONE) return;
 
     if (key == 'Z') {
         if (controller_can_undo(&g) && controller_undo(&g)) {
             g_view = g.b;
-            set_msg(L"已撤销一步");
+            set_msg(save_run() ? L"已撤销一步" : L"已撤销，但存档失败");
         } else {
             set_msg(L"没有可以撤销的步骤");
         }
@@ -839,24 +1920,19 @@ static void on_key(WPARAM key)
         anim_stop();
         g_sel_r = g_sel_c = -1;
         g_hint_a.r = g_hint_b.r = -1;
-        set_msg(L"点击两颗相邻的宝石交换");
-    } else if (key == '1' || key == '2' || key == '3') {
-        game_new(&g, (int)(key - '1'), (unsigned)GetTickCount());
-        anim_stop();
-        g_sel_r = g_sel_c = -1;
-        g_hint_a.r = g_hint_b.r = -1;
-        set_msg(L"新关卡开始");
+        reset_result_state();
+        set_msg(L"点两颗相邻宝石交换");
+        if (!save_run()) set_msg(L"自动存档失败，请检查文件夹");
     } else if (key == 'S') {
-        if (controller_save(&g, "gem_save.txt")) set_msg(L"进度已保存到 gem_save.txt");
-        else set_msg(L"保存失败");
+        if (profile_save(&g_profile, PROFILE_SAVE_PATH) && save_run())
+            set_msg(L"进度已保存：档案、对局和棋盘快照");
+        else
+            set_msg(L"保存失败：无法写入存档文件");
     } else if (key == 'L') {
-        if (controller_load(&g, "gem_save.txt")) {
-            anim_stop();
-            g_sel_r = g_sel_c = -1;
-            g_hint_a.r = g_hint_b.r = -1;
-            set_msg(L"已从 gem_save.txt 读取进度");
+        if (load_run()) {
+            set_msg(L"已读取上次保存的对局进度");
         } else {
-            set_msg(L"读取失败，未找到有效存档");
+            set_msg(L"读取失败：没有完整匹配的对局存档");
         }
     }
 }
@@ -866,34 +1942,102 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_CREATE: {
         g_hwnd = hwnd;
-        g_fTitle  = CreateFontW(-34, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei");
-        g_fBig    = CreateFontW(-38, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei");
-        g_fMid    = CreateFontW(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei");
-        g_fSmall  = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei");
-        g_fLetter = CreateFontW(-26, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-        g_fFx     = CreateFontW(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei");
-        g_brBg    = CreateSolidBrush(RGB(244, 247, 250));
-        g_brPanel = CreateSolidBrush(RGB(228, 234, 240));
+        g_fTitle  = CreateFontW(-34, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"STHUPO");
+        g_fBig    = CreateFontW(-36, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"STHUPO");
+        g_fMid    = CreateFontW(-20, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
+        g_fSmall  = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
+        g_fLetter = CreateFontW(-26, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
+        g_fFx     = CreateFontW(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
+        g_fStar   = CreateFontW(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
+        g_fStarBig = CreateFontW(-56, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
+        g_brBg    = CreateSolidBrush(RGB(255, 250, 239));
+        g_brPanel = CreateSolidBrush(RGB(246, 238, 221));
         for (int i = 0; i < GEM_KIND_NUM; ++i) {
             g_brGem[i] = CreateSolidBrush(GEM_COLOR[i]);
             g_brGemTrail[i] = CreateSolidBrush(gem_trail_color(GEM_COLOR[i]));
         }
+        meta_profile_init(&g_profile);
+        g_msg[0] = 0;
+        if (!profile_load(&g_profile, PROFILE_SAVE_PATH)
+            && GetFileAttributesW(L"gem_profile.dat") != INVALID_FILE_ATTRIBUTES) {
+            set_msg(L"存档损坏，已从新档案开始");
+        }
+        g_map_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\campus_map.bmp", IMAGE_BITMAP,
+                                        0, 0, LR_LOADFROMFILE);
+        g_bg_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\ui_bg.bmp", IMAGE_BITMAP,
+                                       0, 0, LR_LOADFROMFILE);
+        g_map_help_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\map_help.bmp", IMAGE_BITMAP,
+                                             0, 0, LR_LOADFROMFILE);
+        g_map_shop_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\map_shop.bmp", IMAGE_BITMAP,
+                                             0, 0, LR_LOADFROMFILE);
+        g_map_berry_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\map_berry.bmp", IMAGE_BITMAP,
+                                              0, 0, LR_LOADFROMFILE);
+        g_sprite_dc = CreateCompatibleDC(NULL);
+        {
+            static const wchar_t *gem_file[GEM_KIND_NUM] = {
+                NULL, L"assets\\gem_r.bmp", L"assets\\gem_g.bmp",
+                L"assets\\gem_y.bmp", L"assets\\gem_p.bmp", L"assets\\gem_b.bmp"
+            };
+            for (int i = GEM_R; i <= GEM_B; ++i)
+                g_gem_bmp[i] = (HBITMAP)LoadImageW(NULL, gem_file[i], IMAGE_BITMAP,
+                                                   0, 0, LR_LOADFROMFILE);
+        }
+        {
+            static const wchar_t *shop_file[SHOP_ITEM_KINDS] = {
+                L"assets\\shop_hint.bmp", L"assets\\shop_hammer.bmp",
+                L"assets\\shop_shuffle.bmp"
+            };
+            for (int i = 0; i < SHOP_ITEM_KINDS; ++i)
+                g_shop_icon_bmp[i] = (HBITMAP)LoadImageW(NULL, shop_file[i], IMAGE_BITMAP,
+                                                         0, 0, LR_LOADFROMFILE);
+        }
+        g_screen = SCR_MAP;
         game_new(&g, 0, (unsigned)GetTickCount());
         anim_stop();
+        reset_result_state();
+        /* 上次有完整的一份“对局文本 + 棋盘快照”时直接续上；Esc 随时回关卡图。 */
+        if (load_run())
+            set_msg(L"已续上上次对局，Esc 回地图");
         SetTimer(hwnd, TIMER_ANIM, 16, NULL);   /* 常开：拖动箭头和炸弹金光需要持续重绘 */
         return 0;
     }
+    case WM_MOUSEMOVE: {
+        int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+        x = MulDiv(x, WIN_W, g_out_w);
+        y = MulDiv(y, WIN_H, g_out_h);
+        on_mouse_move(x, y);
+        return 0;
+    }
     case WM_LBUTTONDOWN:
-        on_click((short)LOWORD(lp), (short)HIWORD(lp));
+    {
+        int x = MulDiv((short)LOWORD(lp), WIN_W, g_out_w);
+        int y = MulDiv((short)HIWORD(lp), WIN_H, g_out_h);
+        if (g_screen == SCR_MAP)
+            on_map_click(x, y);
+        else if (g_screen == SCR_SHOP)
+            on_shop_click(x, y);
+        else if (g_screen == SCR_RULES)
+            on_rules_click(x, y);
+        else
+            on_click(x, y);
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
+    }
     case WM_KEYDOWN:
         on_key(wp);
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     case WM_TIMER:
         if (wp == TIMER_ANIM) {
+            anim_kind_t before = g_anim.kind;
             anim_tick();
+            if (before != ANIM_NONE && g_anim.kind == ANIM_NONE && g_screen == SCR_PLAY) {
+                if (g.state == ST_OVER) {
+                    settle_if_finished();
+                } else if (g.state == ST_WAIT) {
+                    if (!save_run()) set_msg(L"自动存档失败，请检查文件夹");
+                }
+            }
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
@@ -901,10 +2045,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
         HDC mem = CreateCompatibleDC(hdc);
-        HBITMAP bmp = CreateCompatibleBitmap(hdc, WIN_W, WIN_H);
+        HBITMAP bmp = CreateCompatibleBitmap(hdc, g_out_w, g_out_h);
         HGDIOBJ old = SelectObject(mem, bmp);
+        /* 所有绘制代码继续用 980×740 逻辑坐标；映射到本机 DPI 的原生像素。 */
+        SetMapMode(mem, MM_ANISOTROPIC);
+        SetWindowExtEx(mem, WIN_W, WIN_H, NULL);
+        SetViewportExtEx(mem, g_out_w, g_out_h, NULL);
         paint(mem);
-        BitBlt(hdc, 0, 0, WIN_W, WIN_H, mem, 0, 0, SRCCOPY);
+        SetMapMode(mem, MM_TEXT);
+        BitBlt(hdc, 0, 0, g_out_w, g_out_h, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
         DeleteObject(bmp);
         DeleteDC(mem);
@@ -913,6 +2062,50 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_DESTROY:
         KillTimer(hwnd, TIMER_ANIM);
+        if (g_map_bmp) {
+            DeleteObject(g_map_bmp);
+            g_map_bmp = NULL;
+        }
+        if (g_bg_bmp) {
+            DeleteObject(g_bg_bmp);
+            g_bg_bmp = NULL;
+        }
+        if (g_map_help_bmp) {
+            DeleteObject(g_map_help_bmp);
+            g_map_help_bmp = NULL;
+        }
+        if (g_map_shop_bmp) {
+            DeleteObject(g_map_shop_bmp);
+            g_map_shop_bmp = NULL;
+        }
+        if (g_map_berry_bmp) {
+            DeleteObject(g_map_berry_bmp);
+            g_map_berry_bmp = NULL;
+        }
+        if (g_sprite_dc) {
+            DeleteDC(g_sprite_dc);
+            g_sprite_dc = NULL;
+        }
+        for (int i = 0; i < GEM_KIND_NUM; ++i) {
+            if (g_gem_bmp[i]) {
+                DeleteObject(g_gem_bmp[i]);
+                g_gem_bmp[i] = NULL;
+            }
+        }
+        for (int i = 0; i < SHOP_ITEM_KINDS; ++i) {
+            if (g_shop_icon_bmp[i]) {
+                DeleteObject(g_shop_icon_bmp[i]);
+                g_shop_icon_bmp[i] = NULL;
+            }
+        }
+        if (g_fStar) {
+            DeleteObject(g_fStar);
+            g_fStar = NULL;
+        }
+        if (g_fStarBig) {
+            DeleteObject(g_fStarBig);
+            g_fStarBig = NULL;
+        }
         PostQuitMessage(0);
         return 0;
     }
@@ -922,6 +2115,29 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 int WINAPI ui_run(void)
 {
     WNDCLASSW wc;
+    wchar_t exe[MAX_PATH];
+    HDC screen;
+    int dpi;
+
+    /* 默认的 DPI 虚拟化会让 Windows 把整个窗口放大 150% 再显示，字和图都发虚。
+       声明 DPI 感知后按真实像素创建窗口，下面再用映射模式放大绘制内容。 */
+    SetProcessDPIAware();
+    screen = GetDC(NULL);
+    dpi = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 96;
+    if (screen) ReleaseDC(NULL, screen);
+    if (dpi < 96) dpi = 96;
+    g_dpi = dpi;
+    g_out_w = MulDiv(WIN_W, g_dpi, 96);
+    g_out_h = MulDiv(WIN_H, g_dpi, 96);
+
+    DWORD exe_len = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (exe_len > 0 && exe_len < MAX_PATH) {
+        wchar_t *slash = wcsrchr(exe, L'\\');
+        if (slash) {
+            *slash = 0;
+            SetCurrentDirectoryW(exe);  /* 资源与存档都以 game.exe 所在目录为准 */
+        }
+    }
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandleW(NULL);
@@ -929,11 +2145,11 @@ int WINAPI ui_run(void)
     wc.lpszClassName = L"GemMatch3Wnd";
     RegisterClassW(&wc);
 
-    RECT rc = { 0, 0, WIN_W, WIN_H };
+    RECT rc = { 0, 0, g_out_w, g_out_h };
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v0.5.3 · 数据结构综合实训",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.0",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
