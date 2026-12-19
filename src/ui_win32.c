@@ -879,27 +879,6 @@ static void draw_map_node(HDC hdc, int id, int hovered)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    if (unlocked) {
-        /* 新底图每关都自带了锁；解锁后用一个金色对勾小章把原锁的位置盖住。 */
-        int sx = x + 27, sy = y + 17;
-        HBRUSH seal = CreateSolidBrush(RGB(255, 246, 218));
-        HPEN seal_pen = CreatePen(PS_SOLID, 2, RGB(151, 101, 43));
-        HGDIOBJ old_brush = SelectObject(hdc, seal);
-        HGDIOBJ old_pen = SelectObject(hdc, seal_pen);
-        Ellipse(hdc, sx - 15, sy - 15, sx + 15, sy + 15);
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        DeleteObject(seal_pen);
-        DeleteObject(seal);
-        HPEN tick = CreatePen(PS_SOLID, 4, RGB(229, 146, 31));
-        HGDIOBJ tick_old = SelectObject(hdc, tick);
-        MoveToEx(hdc, sx - 7, sy, NULL);
-        LineTo(hdc, sx - 2, sy + 6);
-        LineTo(hdc, sx + 8, sy - 7);
-        SelectObject(hdc, tick_old);
-        DeleteObject(tick);
-    }
-
     if (!unlocked) {
         /* 锁着的关卡用同款灰化圆牌，并在右下角叠一个小锁。 */
         draw_lock_badge(hdc, x + 22, y + 22);
