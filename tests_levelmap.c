@@ -15,6 +15,7 @@ int main(void)
     {
         level_node_t nodes[LEVELMAP_MAX_NODES];
         int ids_ok = 1;
+        int chain_ok = 1;
         CHECK(levelmap_count() == 10, "当前有 10 个关卡节点");
         CHECK(levelmap_init(0, LEVELMAP_MAX_NODES) == 0, "空目标返回 0");
         CHECK(levelmap_init(nodes, 9) == 0, "容量不足返回 0");
@@ -23,33 +24,21 @@ int main(void)
             if (nodes[i].id != i) ids_ok = 0;
         }
         CHECK(ids_ok, "节点 id 为 0..9 且连续");
-        CHECK(strstr(nodes[0].name, "第一关") != 0, "首节点名可读");
-        CHECK(strstr(nodes[9].name, "第十关") != 0, "末节点名可读");
-        CHECK(nodes[0].next[0] == 1 && nodes[0].next[1] == 2,
-              "第 1 关后继是第 2、3 关");
-        CHECK(nodes[1].next[0] == 4 && nodes[1].next[1] == -1,
-              "第 2 关后继是第 5 关");
-        CHECK(nodes[2].next[0] == 3 && nodes[2].next[1] == 6,
-              "第 3 关后继是第 4、7 关");
-        CHECK(nodes[3].next[0] == 4 && nodes[3].next[1] == 5,
-              "第 4 关后继是第 5、6 关");
-        CHECK(nodes[4].next[0] == 5 && nodes[4].next[1] == -1,
-              "第 5 关后继是第 6 关");
-        CHECK(nodes[5].next[0] == 9 && nodes[5].next[1] == -1,
-              "第 6 关后继是第 10 关");
-        CHECK(nodes[6].next[0] == 8 && nodes[6].next[1] == -1,
-              "第 7 关后继是第 9 关");
-        CHECK(nodes[7].next[0] == 5 && nodes[7].next[1] == -1,
-              "第 8 关后继是第 6 关");
-        CHECK(nodes[8].next[0] == 7 && nodes[8].next[1] == -1,
-              "第 9 关后继是第 8 关");
+        for (int i = 0; i < 9; ++i) {
+            if (nodes[i].next[0] != i + 1 || nodes[i].next[1] != -1) chain_ok = 0;
+        }
+        CHECK(chain_ok, "第 1~9 关线性指向下一关，第二分支为 -1");
         CHECK(nodes[9].next[0] == -1 && nodes[9].next[1] == -1,
               "最后一关没有后继");
+        CHECK(strstr(nodes[0].name, "第一关") != 0, "首节点名可读");
+        CHECK(strstr(nodes[9].name, "第十关") != 0, "末节点名可读");
         CHECK(strcmp(levelmap_name(0), "第一关 · 入门") == 0, "按 id 查首关名字");
         CHECK(strcmp(levelmap_name(9), "第十关 · 终关") == 0, "按 id 查末关名字");
         CHECK(strcmp(levelmap_name(99), "") == 0, "非法 id 返回空名字");
-        CHECK(levelmap_next(0, 0) == 1 && levelmap_next(0, 1) == 2,
+        CHECK(levelmap_next(0, 0) == 1 && levelmap_next(0, 1) == -1,
               "按 id 查后继");
+        CHECK(levelmap_next(8, 0) == 9 && levelmap_next(9, 0) == -1,
+              "链尾查询正确");
         CHECK(levelmap_next(0, 2) == -1 && levelmap_next(99, 0) == -1,
               "非法查询返回 -1");
     }
@@ -66,57 +55,12 @@ int main(void)
         CHECK(rest_locked, "第 2~10 关初始锁定");
     }
 
-    printf("== 3. 通关各关解锁后继 ========\n");
-    {
+    printf("== 3. 逐关线性解锁 ========\n");
+    for (int i = 0; i < 9; ++i) {
         profile_t p;
         meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 0) == 2, "通关第 1 关新解锁 2 关");
-        CHECK(p.levels[1].unlocked == 1 && p.levels[2].unlocked == 1,
-              "第 2、3 关已解锁");
-    }
-    {
-        profile_t p;
-        meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 2) == 2, "通关第 3 关新解锁 2 关");
-        CHECK(p.levels[3].unlocked == 1 && p.levels[6].unlocked == 1,
-              "第 4、7 关已解锁");
-    }
-    {
-        profile_t p;
-        meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 3) == 2, "通关第 4 关新解锁 2 关");
-        CHECK(p.levels[4].unlocked == 1 && p.levels[5].unlocked == 1,
-              "第 5、6 关已解锁");
-    }
-    {
-        profile_t p;
-        meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 4) == 1, "通关第 5 关新解锁 1 关");
-        CHECK(p.levels[5].unlocked == 1, "第 6 关已解锁");
-    }
-    {
-        profile_t p;
-        meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 5) == 1, "通关第 6 关新解锁 1 关");
-        CHECK(p.levels[9].unlocked == 1, "第 10 关已解锁");
-    }
-    {
-        profile_t p;
-        meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 6) == 1, "通关第 7 关新解锁 1 关");
-        CHECK(p.levels[8].unlocked == 1, "第 9 关已解锁");
-    }
-    {
-        profile_t p;
-        meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 7) == 1, "通关第 8 关新解锁 1 关");
-        CHECK(p.levels[5].unlocked == 1, "第 6 关已解锁");
-    }
-    {
-        profile_t p;
-        meta_profile_init(&p);
-        CHECK(levelmap_on_clear(&p, 8) == 1, "通关第 9 关新解锁 1 关");
-        CHECK(p.levels[7].unlocked == 1, "第 8 关已解锁");
+        CHECK(levelmap_on_clear(&p, i) == 1, "通关单次新解锁 1 关");
+        CHECK(p.levels[i + 1].unlocked == 1, "后继关卡已解锁");
     }
     {
         profile_t p;
@@ -124,17 +68,30 @@ int main(void)
         CHECK(levelmap_on_clear(&p, 9) == 0, "通关第 10 关无后继可解锁");
     }
 
-    printf("== 4. 重复通关不重复解锁 ========\n");
+    printf("== 4. 完整顺序链 ========\n");
+    {
+        profile_t p;
+        int ok = 1;
+        meta_profile_init(&p);
+        for (int i = 0; i < 9; ++i) {
+            levelmap_on_clear(&p, i);
+        }
+        for (int i = 0; i < 10; ++i) {
+            if (!p.levels[i].unlocked) ok = 0;
+        }
+        CHECK(ok, "依次通关 1~9 后 10 关全部解锁");
+    }
+
+    printf("== 5. 重复通关不重复解锁 ========\n");
     {
         profile_t p;
         meta_profile_init(&p);
         levelmap_on_clear(&p, 0);
         CHECK(levelmap_on_clear(&p, 0) == 0, "重复通关返回 0");
-        CHECK(p.levels[1].unlocked == 1 && p.levels[2].unlocked == 1,
-              "已解锁状态保持不变");
+        CHECK(p.levels[1].unlocked == 1, "已解锁状态保持不变");
     }
 
-    printf("== 5. 非法参数不动数据 ========\n");
+    printf("== 6. 非法参数不动数据 ========\n");
     {
         profile_t p;
         int rest_locked = 1;
@@ -149,7 +106,7 @@ int main(void)
         CHECK(rest_locked, "非法调用不改变解锁状态");
     }
 
-    printf("== 6. 不碰星数与小红果 ========\n");
+    printf("== 7. 不碰星数与小红果 ========\n");
     {
         profile_t p;
         meta_profile_init(&p);
