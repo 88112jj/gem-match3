@@ -1107,6 +1107,35 @@ static void draw_berry_icon(HDC hdc, int cx, int cy, int r)
     DeleteObject(red);
 }
 
+/* 商店里的木质货架：道具图标坐在层板上，下面有小托架。 */
+static void draw_shop_shelf(HDC hdc, int x, int y, int w)
+{
+    RECT r;
+    HBRUSH brush;
+
+    brush = CreateSolidBrush(RGB(245, 211, 151));
+    SetRect(&r, x, y, x + w, y + 5);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+
+    brush = CreateSolidBrush(RGB(217, 163, 91));
+    SetRect(&r, x, y + 5, x + w, y + 16);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+
+    brush = CreateSolidBrush(RGB(158, 105, 56));
+    SetRect(&r, x, y + 16, x + w, y + 21);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+
+    brush = CreateSolidBrush(RGB(190, 128, 68));
+    SetRect(&r, x + 18, y + 21, x + 34, y + 31);
+    FillRect(hdc, &r, brush);
+    SetRect(&r, x + w - 34, y + 21, x + w - 18, y + 31);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+}
+
 static void paint_shop(HDC hdc)
 {
     static const COLORREF card_bg[SHOP_ITEM_KINDS] = {
@@ -1162,7 +1191,7 @@ static void paint_shop(HDC hdc)
         HBRUSH fill = CreateSolidBrush(card_bg[id]);
         HGDIOBJ oldBrush, oldPen;
         int cx = x + SHOP_CARD_W / 2;
-        int cy = y + 80;
+        int cy = y + 77;
         int bx = x + 30, by = y + SHOP_CARD_H - 72;
 
         draw_round_rect(hdc, x + 4, y + 6, SHOP_CARD_W, SHOP_CARD_H, shadow);
@@ -1191,7 +1220,9 @@ static void paint_shop(HDC hdc)
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        draw_text(hdc, name, x + 12, y + 135, SHOP_CARD_W - 24, 44, g_fBig,
+        draw_shop_shelf(hdc, x + 18, y + 150, SHOP_CARD_W - 36);
+
+        draw_text(hdc, name, x + 12, y + 171, SHOP_CARD_W - 24, 44, g_fBig,
                   RGB(47, 70, 54), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         swprintf(buf, 240, L"%d 小红果", SHOP_ITEMS[id].price);
         draw_text(hdc, buf, x + 20, y + 222, SHOP_CARD_W - 40, 42, g_fBig,
