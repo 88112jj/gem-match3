@@ -51,12 +51,12 @@
 #define SHOP_BACK_W 114
 #define SHOP_BACK_H 40
 
-#define MAP_SHOP_X 836
-#define MAP_SHOP_Y 31
+#define MAP_SHOP_X 835
+#define MAP_SHOP_Y 35
 #define MAP_SHOP_W 68
 #define MAP_SHOP_H 68
-#define MAP_RULES_X 758
-#define MAP_RULES_Y 31
+#define MAP_RULES_X 756
+#define MAP_RULES_Y 35
 #define MAP_RULES_W 68
 #define MAP_RULES_H 68
 
