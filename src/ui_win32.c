@@ -94,6 +94,8 @@ static screen_t g_screen = SCR_MAP;
 static screen_t g_shop_return = SCR_MAP;
 static screen_t g_rules_return = SCR_MAP;
 static profile_t g_profile;
+static level_node_t g_level_nodes[LEVELMAP_MAX_NODES];
+static int g_level_node_count = 0;
 static wchar_t g_shop_msg[160] = L"点「购买」兑换，自动保存进度";
 static int g_hover_shop_entry = 0;
 static int g_hover_rules_btn = 0;
@@ -757,7 +759,7 @@ static void map_node_xy(int id, int *x, int *y)
 
 static int hit_map_node(int x, int y)
 {
-    for (int id = 0; id < LEVELMAP_NODE_COUNT; ++id) {
+    for (int id = 0; id < g_level_node_count; ++id) {
         int nx, ny, dx, dy;
         map_node_xy(id, &nx, &ny);
         dx = x - nx;
@@ -929,7 +931,7 @@ static void paint_map(HDC hdc)
     {
         int saved = SaveDC(hdc);
         IntersectClipRect(hdc, MAP_X, MAP_Y, MAP_X + MAP_W, MAP_Y + MAP_H);
-        for (int id = 0; id < LEVELMAP_NODE_COUNT; ++id)
+        for (int id = 0; id < g_level_node_count; ++id)
             draw_map_node(hdc, id, id == g_hover_level);
         RestoreDC(hdc, saved);
     }
@@ -1021,13 +1023,13 @@ static void paint_map(HDC hdc)
         draw_text(hdc, g_msg, tx + 8, ty, tw - 16, th, g_fMid, RGB(85, 72, 58),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
-    } else if (g_hover_level >= 0 && g_hover_level < LEVELMAP_NODE_COUNT) {
+    } else if (g_hover_level >= 0 && g_hover_level < g_level_node_count) {
         int tx = 140, ty = WIN_H - 62;
         int tw = 700, th = 32;
         HBRUSH tip = CreateSolidBrush(RGB(255, 252, 239));
         draw_round_rect(hdc, tx, ty, tw, th, tip);
         int id = g_hover_level;
-        utf8_to_wide(levelmap_name(id), name, 80);
+        utf8_to_wide(g_level_nodes[id].name, name, 80);
         if (g_profile.levels[id].unlocked)
             swprintf(buf, 240, L"%ls   ★%d", name, g_profile.levels[id].best_stars);
         else
@@ -1957,6 +1959,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_brGemTrail[i] = CreateSolidBrush(gem_trail_color(GEM_COLOR[i]));
         }
         meta_profile_init(&g_profile);
+        g_level_node_count = levelmap_init(g_level_nodes, LEVELMAP_MAX_NODES);
+        if (g_level_node_count <= 0) g_level_node_count = LEVELMAP_NODE_COUNT;
         g_msg[0] = 0;
         if (!profile_load(&g_profile, PROFILE_SAVE_PATH)
             && GetFileAttributesW(L"gem_profile.dat") != INVALID_FILE_ATTRIBUTES) {
