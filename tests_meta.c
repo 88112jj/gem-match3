@@ -110,9 +110,9 @@ int main(void)
         CHECK(r.score == g.score && r.score > 0, "得分与 game_t 一致");
         CHECK(r.win == 0, "未达标：win = 0");
 
-        g.score = 800;
+        g.score = 500;
         controller_result(&g, &r);
-        CHECK(r.win == 1, "达到目标分 800：win = 1");
+        CHECK(r.win == 1, "达到目标分（第1关 500）：win = 1");
 
         int stars = meta_rate(r.moves_left, r.moves_total);   /* 19/20 → 3 星 */
         CHECK(stars == 3, "剩 19/20 步 → 3 星");
@@ -122,16 +122,16 @@ int main(void)
         CHECK(p.berries == 3, "3 颗小红果已入账（商店规则由 D 的 tests_shop.c 覆盖）");
     }
 
-    printf("== 7. controller_result：收集类关卡 ========\n");
+    printf("== 7. controller_result：第 3 关（得分） ========\n");
     {
-        game_t g; game_new(&g, 2, 123u);            /* 10 关表里第 3 关是收集类 */
+        game_t g; game_new(&g, 2, 123u);            /* 10 关表：全部是得分关（数值用自动对局校准） */
         level_result_t r;
         controller_result(&g, &r);
-        CHECK(r.level == 2 && r.moves_total == 20, "第 3 关（收集）：总步数 20");
+        CHECK(r.level == 2 && r.moves_total == 20, "第 3 关：总步数 20");
         CHECK(r.win == 0, "初始未达标");
-        g.collected = g.target_count;               /* 收集满 */
+        g.score = 1000;
         controller_result(&g, &r);
-        CHECK(r.win == 1 && r.collected == r.target_count, "收集满 → win = 1");
+        CHECK(r.win == 1, "达到目标分 1000 → win = 1");
         controller_result(0, &r);                   /* 空指针：直接返回，不崩 */
         controller_result(&g, 0);
         CHECK(1, "空指针不崩（调用被忽略）");
