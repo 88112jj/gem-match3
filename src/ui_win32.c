@@ -95,6 +95,7 @@ static HBITMAP g_bg_bmp = NULL;
 static HBITMAP g_map_help_bmp = NULL;
 static HBITMAP g_map_shop_bmp = NULL;
 static HBITMAP g_map_berry_bmp = NULL;
+static HBITMAP g_shop_bg_bmp = NULL;
 static HBITMAP g_gem_bmp[GEM_KIND_NUM] = { 0 };
 static HBITMAP g_shop_icon_bmp[SHOP_ITEM_KINDS] = { 0 };
 static HDC g_sprite_dc = NULL;
@@ -1080,12 +1081,22 @@ static int hit_rules_back_button(int x, int y)
 
 static int hit_shop_back_button(int x, int y)
 {
+    if (g_shop_bg_bmp)
+        return x >= 842 && x < 975 && y >= 20 && y < 88;
     return x >= SHOP_BACK_X && x < SHOP_BACK_X + SHOP_BACK_W
         && y >= SHOP_BACK_Y && y < SHOP_BACK_Y + SHOP_BACK_H;
 }
 
 static int hit_shop_buy_button(int x, int y)
 {
+    if (g_shop_bg_bmp) {
+        static const int centers[SHOP_ITEM_KINDS] = { 220, 494, 765 };
+        for (int id = 0; id < SHOP_ITEM_KINDS; ++id)
+            if (x >= centers[id] - 112 && x < centers[id] + 112
+                && y >= 242 && y < 480)
+                return id;
+        return -1;
+    }
     for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
         int cx = SHOP_CARD_X0 + id * (SHOP_CARD_W + SHOP_CARD_GAP);
         if (x >= cx && x < cx + SHOP_CARD_W
@@ -1218,8 +1229,81 @@ static void draw_shop_confirm(HDC hdc)
     }
 }
 
+/* 新版商店：用生成的整页货架图做底，叠回游戏自己的道具图标和实时数据。 */
+static void paint_shop_ai(HDC hdc)
+{
+    static const int centers[SHOP_ITEM_KINDS] = { 220, 494, 765 };
+    wchar_t buf[220];
+    HGDIOBJ old = SelectObject(g_sprite_dc, g_shop_bg_bmp);
+    SetStretchBltMode(hdc, HALFTONE);
+    StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
+    SelectObject(g_sprite_dc, old);
+
+    /* 顶部钱包：压住生成图里的静态数量，改成玩家余额。 */
+    {
+        int bx = 654, by = 22, bw = 184, bh = 58;
+        HBRUSH pill = CreateSolidBrush(RGB(255, 249, 232));
+        HPEN edge = CreatePen(PS_SOLID, 2, RGB(164, 117, 62));
+        HGDIOBJ ob = SelectObject(hdc, pill);
+        HGDIOBJ op = SelectObject(hdc, edge);
+        RoundRect(hdc, bx, by, bx + bw, by + bh, 16, 16);
+        SelectObject(hdc, op);
+        SelectObject(hdc, ob);
+        DeleteObject(edge);
+        DeleteObject(pill);
+        draw_berry_icon(hdc, bx + 22, by + 29, 15);
+        swprintf(buf, 220, L"小红果  %d", g_profile.berries);
+        draw_text(hdc, buf, bx + 42, by, bw - 46, bh, g_fMid,
+                  RGB(124, 48, 30), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* 道具区：清掉生成图里原有的三张图，摆上游戏当前的三个道具图标。 */
+    for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
+        int cx = centers[id];
+        HBRUSH clean = CreateSolidBrush(g_hover_buy == id && g_shop_confirm < 0
+            ? RGB(255, 238, 181) : RGB(255, 247, 228));
+        draw_round_rect(hdc, cx - 104, 246, 208, 143, clean);
+        DeleteObject(clean);
+        if (g_shop_icon_bmp[id] && g_sprite_dc) {
+            old = SelectObject(g_sprite_dc, g_shop_icon_bmp[id]);
+            SetStretchBltMode(hdc, HALFTONE);
+            StretchBlt(hdc, cx - 68, 248, 136, 136,
+                       g_sprite_dc, 0, 0, 204, 204, SRCCOPY);
+            SelectObject(g_sprite_dc, old);
+        }
+    }
+
+    /* 价格和已有数量：放在层板前沿的小吊牌上。 */
+    for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
+        int cx = centers[id];
+        HBRUSH tag = CreateSolidBrush(RGB(255, 250, 232));
+        draw_round_rect(hdc, cx - 82, 481, 164, 32, tag);
+        DeleteObject(tag);
+        swprintf(buf, 220, L"%d 小红果 · 已有 %d", SHOP_ITEMS[id].price,
+                 g_profile.items[id]);
+        draw_text(hdc, buf, cx - 80, 481, 160, 32, g_fSmall,
+                  RGB(104, 76, 44), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    /* 底部动态提示条：购买成功、取消、余额不足都显示在这里。 */
+    {
+        HBRUSH bar = CreateSolidBrush(RGB(255, 249, 230));
+        draw_round_rect(hdc, 250, 642, 480, 56, bar);
+        DeleteObject(bar);
+        draw_text(hdc, g_shop_msg, 260, 642, 460, 56, g_fMid,
+                  RGB(100, 75, 20),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
+}
+
 static void paint_shop(HDC hdc)
 {
+    if (g_shop_bg_bmp && g_sprite_dc) {
+        paint_shop_ai(hdc);
+        return;
+    }
     static const COLORREF card_bg[SHOP_ITEM_KINDS] = {
         RGB(235, 246, 252), RGB(255, 243, 222), RGB(244, 238, 252)
     };
@@ -2140,6 +2224,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                              0, 0, LR_LOADFROMFILE);
         g_map_berry_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\map_berry.bmp", IMAGE_BITMAP,
                                               0, 0, LR_LOADFROMFILE);
+        g_shop_bg_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\shop_bg.bmp", IMAGE_BITMAP,
+                                            0, 0, LR_LOADFROMFILE);
         g_sprite_dc = CreateCompatibleDC(NULL);
         {
             static const wchar_t *gem_file[GEM_KIND_NUM] = {
@@ -2249,6 +2335,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_map_berry_bmp) {
             DeleteObject(g_map_berry_bmp);
             g_map_berry_bmp = NULL;
+        }
+        if (g_shop_bg_bmp) {
+            DeleteObject(g_shop_bg_bmp);
+            g_shop_bg_bmp = NULL;
         }
         if (g_sprite_dc) {
             DeleteDC(g_sprite_dc);
