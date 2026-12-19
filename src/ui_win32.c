@@ -1257,42 +1257,13 @@ static void paint_shop_ai(HDC hdc)
                   RGB(124, 48, 30), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
 
-    /* 道具区：清掉生成图里原有的三张图，摆上游戏当前的三个道具图标。 */
+    /* 道具、名称、图标全部保留生成图原样；价格和已有数量写进木牌下方留白处。 */
     for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
         int cx = centers[id];
-        HBRUSH clean = CreateSolidBrush(g_hover_buy == id && g_shop_confirm < 0
-            ? RGB(255, 238, 181) : RGB(255, 247, 228));
-        draw_round_rect(hdc, cx - 104, 246, 208, 143, clean);
-        DeleteObject(clean);
-        if (g_shop_icon_bmp[id] && g_sprite_dc) {
-            old = SelectObject(g_sprite_dc, g_shop_icon_bmp[id]);
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, cx - 68, 248, 136, 136,
-                       g_sprite_dc, 0, 0, 204, 204, SRCCOPY);
-            SelectObject(g_sprite_dc, old);
-        }
-    }
-
-    /* 价格和已有数量：放在层板前沿的小吊牌上。 */
-    for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
-        int cx = centers[id];
-        HBRUSH tag = CreateSolidBrush(RGB(255, 250, 232));
-        draw_round_rect(hdc, cx - 82, 481, 164, 32, tag);
-        DeleteObject(tag);
-        swprintf(buf, 220, L"%d 小红果 · 已有 %d", SHOP_ITEMS[id].price,
+        swprintf(buf, 220, L"%d果 · 已有%d", SHOP_ITEMS[id].price,
                  g_profile.items[id]);
-        draw_text(hdc, buf, cx - 80, 481, 160, 32, g_fSmall,
-                  RGB(104, 76, 44), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
-
-    /* 底部动态提示条：购买成功、取消、余额不足都显示在这里。 */
-    {
-        HBRUSH bar = CreateSolidBrush(RGB(255, 249, 230));
-        draw_round_rect(hdc, 250, 642, 480, 56, bar);
-        DeleteObject(bar);
-        draw_text(hdc, g_shop_msg, 260, 642, 460, 56, g_fMid,
-                  RGB(100, 75, 20),
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        draw_text(hdc, buf, cx - 62, 442, 124, 26, g_fSmall,
+                  RGB(92, 57, 24), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
