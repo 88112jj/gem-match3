@@ -254,7 +254,7 @@ static void draw_berry_number(HDC hdc, int value, int cx, int cy)
 {
     wchar_t buf[16];
     int n = swprintf(buf, 16, L"%d", value);
-    const int cw = 24, ch = 30;
+    const int cw = 18, ch = 22;
     if (n <= 0) return;
     if (g_berry_digits_bmp && g_sprite_dc) {
         HGDIOBJ old = SelectObject(g_sprite_dc, g_berry_digits_bmp);
@@ -1218,7 +1218,7 @@ static void paint_shop_detail(HDC hdc)
 
     draw_text(hdc, L"小红果", 662, 60, 68, 46, g_fMid, RGB(113, 66, 42),
               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    draw_berry_number(hdc, g_profile.berries, 762, 82);
+    draw_berry_number(hdc, g_profile.berries, 760, 82);
 
     swprintf(buf, 40, L"%d", g_profile.items[id]);
     draw_text(hdc, buf, 742, 348, 54, 42, g_fMid, RGB(103, 66, 41),
@@ -1249,7 +1249,7 @@ static void paint_shop_ai(HDC hdc)
     SelectObject(g_sprite_dc, old);
 
     /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
-    draw_berry_number(hdc, g_profile.berries, 764, 99);
+    draw_berry_number(hdc, g_profile.berries, 760, 99);
 
     /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
     if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
