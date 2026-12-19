@@ -1240,7 +1240,7 @@ static void paint_shop_ai(HDC hdc)
 
     /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
     swprintf(buf, 40, L"%d", g_profile.berries);
-    draw_text(hdc, buf, 732, 58, 84, 42, g_fBig, RGB(91, 55, 34),
+    draw_text(hdc, buf, 732, 63, 84, 42, g_fBig, RGB(91, 55, 34),
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
