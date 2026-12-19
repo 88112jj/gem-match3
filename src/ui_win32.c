@@ -1266,6 +1266,16 @@ static void paint_shop_ai(HDC hdc)
                   RGB(92, 57, 24), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
+    /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
+    if (wcscmp(g_shop_msg, L"点一下货架上的道具，再确认购买") != 0) {
+        HBRUSH bar = CreateSolidBrush(RGB(255, 249, 230));
+        draw_round_rect(hdc, 250, 642, 480, 56, bar);
+        DeleteObject(bar);
+        draw_text(hdc, g_shop_msg, 260, 642, 460, 56, g_fMid,
+                  RGB(100, 75, 20),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
 }
 
@@ -1970,7 +1980,6 @@ static void on_shop_click(int x, int y)
         g_shop_confirm = id;
         g_hover_confirm = 0;
         g_hover_buy = -1;
-        set_shop_msg(buf);
     }
 }
 
