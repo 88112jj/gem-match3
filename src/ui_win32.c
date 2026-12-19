@@ -1016,10 +1016,10 @@ static void paint_map(HDC hdc)
         if (g_map_berry_bmp && g_sprite_dc) {
             HGDIOBJ old = SelectObject(g_sprite_dc, g_map_berry_bmp);
             SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, bx + 1, by, 48, 48, g_sprite_dc, 0, 0, 72, 72, SRCCOPY);
+            StretchBlt(hdc, bx + 1, by + 2, 44, 44, g_sprite_dc, 0, 0, 72, 72, SRCCOPY);
             SelectObject(g_sprite_dc, old);
-            swprintf(buf, 240, L"%d", g_profile.berries);
-            draw_text(hdc, buf, bx + 48, by, bw - 52, bh, g_fBig, RGB(112, 68, 50),
+            swprintf(buf, 240, L"小红果 %d", g_profile.berries);
+            draw_text(hdc, buf, bx + 42, by, bw - 46, bh, g_fSmall, RGB(112, 68, 50),
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
             swprintf(buf, 240, L"小红果  %d", g_profile.berries);
@@ -1082,7 +1082,7 @@ static int hit_rules_back_button(int x, int y)
 static int hit_shop_back_button(int x, int y)
 {
     if (g_shop_bg_bmp)
-        return x >= 834 && x < 975 && y >= 38 && y < 118;
+        return x >= 818 && x < 978 && y >= 24 && y < 120;
     return x >= SHOP_BACK_X && x < SHOP_BACK_X + SHOP_BACK_W
         && y >= SHOP_BACK_Y && y < SHOP_BACK_Y + SHOP_BACK_H;
 }
@@ -1240,7 +1240,7 @@ static void paint_shop_ai(HDC hdc)
 
     /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
     swprintf(buf, 40, L"%d", g_profile.berries);
-    draw_text(hdc, buf, 732, 63, 84, 42, g_fBig, RGB(91, 55, 34),
+    draw_text(hdc, buf, 732, 60, 84, 42, g_fMid, RGB(91, 55, 34),
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
