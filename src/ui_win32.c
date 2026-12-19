@@ -108,7 +108,7 @@ static screen_t g_rules_return = SCR_MAP;
 static profile_t g_profile;
 static level_node_t g_level_nodes[LEVELMAP_MAX_NODES];
 static int g_level_node_count = 0;
-static wchar_t g_shop_msg[160] = L"点一下货架上的道具，再确认购买";
+static wchar_t g_shop_msg[160] = L"点击道具查看详情并购买吧！";
 static int g_hover_shop_entry = 0;
 static int g_hover_rules_btn = 0;
 static int g_hover_back = 0;
@@ -1082,7 +1082,7 @@ static int hit_rules_back_button(int x, int y)
 static int hit_shop_back_button(int x, int y)
 {
     if (g_shop_bg_bmp)
-        return x >= 842 && x < 975 && y >= 20 && y < 88;
+        return x >= 834 && x < 975 && y >= 38 && y < 118;
     return x >= SHOP_BACK_X && x < SHOP_BACK_X + SHOP_BACK_W
         && y >= SHOP_BACK_Y && y < SHOP_BACK_Y + SHOP_BACK_H;
 }
@@ -1090,10 +1090,10 @@ static int hit_shop_back_button(int x, int y)
 static int hit_shop_buy_button(int x, int y)
 {
     if (g_shop_bg_bmp) {
-        static const int centers[SHOP_ITEM_KINDS] = { 220, 494, 765 };
+        static const int centers[SHOP_ITEM_KINDS] = { 255, 490, 705 };
         for (int id = 0; id < SHOP_ITEM_KINDS; ++id)
-            if (x >= centers[id] - 112 && x < centers[id] + 112
-                && y >= 242 && y < 480)
+            if (x >= centers[id] - 105 && x < centers[id] + 105
+                && y >= 260 && y < 500)
                 return id;
         return -1;
     }
@@ -1232,46 +1232,23 @@ static void draw_shop_confirm(HDC hdc)
 /* 新版商店：用生成的整页货架图做底，叠回游戏自己的道具图标和实时数据。 */
 static void paint_shop_ai(HDC hdc)
 {
-    static const int centers[SHOP_ITEM_KINDS] = { 220, 494, 765 };
-    wchar_t buf[220];
+    wchar_t buf[40];
     HGDIOBJ old = SelectObject(g_sprite_dc, g_shop_bg_bmp);
     SetStretchBltMode(hdc, HALFTONE);
     StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
     SelectObject(g_sprite_dc, old);
 
-    /* 顶部钱包：压住生成图里的静态数量，改成玩家余额。 */
-    {
-        int bx = 654, by = 22, bw = 184, bh = 58;
-        HBRUSH pill = CreateSolidBrush(RGB(255, 249, 232));
-        HPEN edge = CreatePen(PS_SOLID, 2, RGB(164, 117, 62));
-        HGDIOBJ ob = SelectObject(hdc, pill);
-        HGDIOBJ op = SelectObject(hdc, edge);
-        RoundRect(hdc, bx, by, bx + bw, by + bh, 16, 16);
-        SelectObject(hdc, op);
-        SelectObject(hdc, ob);
-        DeleteObject(edge);
-        DeleteObject(pill);
-        draw_berry_icon(hdc, bx + 22, by + 29, 15);
-        swprintf(buf, 220, L"小红果  %d", g_profile.berries);
-        draw_text(hdc, buf, bx + 42, by, bw - 46, bh, g_fMid,
-                  RGB(124, 48, 30), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    }
-
-    /* 道具、名称、图标全部保留生成图原样；价格和已有数量写进木牌下方留白处。 */
-    for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
-        int cx = centers[id];
-        swprintf(buf, 220, L"%d果 · 已有%d", SHOP_ITEMS[id].price,
-                 g_profile.items[id]);
-        draw_text(hdc, buf, cx - 62, 442, 124, 26, g_fSmall,
-                  RGB(92, 57, 24), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
+    /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
+    swprintf(buf, 40, L"%d", g_profile.berries);
+    draw_text(hdc, buf, 724, 50, 86, 46, g_fBig, RGB(91, 55, 34),
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
-    if (wcscmp(g_shop_msg, L"点一下货架上的道具，再确认购买") != 0) {
+    if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
         HBRUSH bar = CreateSolidBrush(RGB(255, 249, 230));
-        draw_round_rect(hdc, 250, 642, 480, 56, bar);
+        draw_round_rect(hdc, 258, 640, 464, 56, bar);
         DeleteObject(bar);
-        draw_text(hdc, g_shop_msg, 260, 642, 460, 56, g_fMid,
+        draw_text(hdc, g_shop_msg, 268, 640, 444, 56, g_fMid,
                   RGB(100, 75, 20),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
@@ -1889,7 +1866,7 @@ static void on_map_click(int x, int y)
         g_hover_back = 0;
         g_shop_confirm = -1;
         g_hover_confirm = 0;
-        set_shop_msg(L"点一下货架上的道具，再确认购买");
+        set_shop_msg(L"点击道具查看详情并购买吧！");
         return;
     }
     int id = hit_map_node(x, y);
@@ -1910,7 +1887,7 @@ static void open_shop_from(screen_t from)
     g_hover_back = 0;
     g_shop_confirm = -1;
     g_hover_confirm = 0;
-    set_shop_msg(L"点一下货架上的道具，再确认购买");
+    set_shop_msg(L"点击道具查看详情并购买吧！");
 }
 
 static void close_shop(void)
