@@ -360,41 +360,77 @@ int main(void)
         }
     }
 
-    printf("== 16. 段首特效宝石参与消除并激活 ==\n");
+    printf("== 16. 特效宝石不能当万能色 ==\n");
     {
         board_t b, vb;
         match_result_t scan;
         round_t rounds[MAX_CASCADE];
         unsigned seed = 9u;
-        int whole_row = 1;
 
         quiet_board(&b);
         match_reset();
-        b.grid[3][0] = GEM_ROW;   /* 段首特效 */
+        b.grid[3][0] = GEM_ROW;   /* 无底色元数据的特效 */
         b.grid[3][1] = GEM_R;
         b.grid[3][2] = GEM_R;
-        b.grid[3][3] = GEM_G;     /* 截断，保持本段长度为 3 */
+        b.grid[3][3] = GEM_G;     /* 截断，保持只有两颗同色普通宝石 */
 
         match_scan(&b, &scan);
-        CHECK((scan.cells.bits & (1ULL << (3 * BOARD_COLS + 0))) != 0 &&
-              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 1))) != 0 &&
-              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 2))) != 0,
-              "横段开头的特效宝石也算进三连");
-
-        CHECK(match_resolve(&b, &seed, rounds, MAX_CASCADE) >= 1, "段首三连触发级联");
-        for (int c = 0; c < BOARD_COLS; ++c)
-            if (!(rounds[0].cleared.bits & (1ULL << (3 * BOARD_COLS + c)))) whole_row = 0;
-        CHECK(whole_row, "段首横特效被消除并激活，清空整行");
+        CHECK((scan.cells.bits & (1ULL << (3 * BOARD_COLS + 0))) == 0 &&
+              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 1))) == 0 &&
+              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 2))) == 0,
+              "无底色特效 + 两颗同色普通宝石不算三连");
+        CHECK(match_resolve(&b, &seed, rounds, MAX_CASCADE) == 0, "通配段不会触发级联");
+        CHECK(b.grid[3][0] == GEM_ROW, "特效没有被误消掉");
 
         quiet_board(&vb);
-        vb.grid[2][5] = GEM_COL;  /* 纵向段首特效 */
+        match_reset();
+        vb.grid[2][5] = GEM_COL;  /* 纵向无底色特效 */
         vb.grid[3][5] = GEM_G;
         vb.grid[4][5] = GEM_G;
         match_scan(&vb, &scan);
-        CHECK((scan.cells.bits & (1ULL << (2 * BOARD_COLS + 5))) != 0 &&
-              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 5))) != 0 &&
-              (scan.cells.bits & (1ULL << (4 * BOARD_COLS + 5))) != 0,
-              "纵段开头的特效宝石也算进三连");
+        CHECK((scan.cells.bits & (1ULL << (2 * BOARD_COLS + 5))) == 0 &&
+              (scan.cells.bits & (1ULL << (3 * BOARD_COLS + 5))) == 0 &&
+              (scan.cells.bits & (1ULL << (4 * BOARD_COLS + 5))) == 0,
+              "纵段特效同样不能当通配符");
+    }
+
+    printf("== 16b. 炸弹底色不能取特效标记 ==\n");
+    {
+        board_t b;
+        match_result_t scan;
+        int bomb = 0;
+
+        quiet_board(&b);
+        match_reset();
+        for (int c = 1; c <= 3; ++c) b.grid[3][c] = GEM_R;  /* 横三 */
+        b.grid[3][4] = GEM_G;                                /* 截断 */
+        for (int r = 2; r <= 4; ++r) b.grid[r][2] = GEM_R;  /* 竖三 */
+        b.grid[1][2] = GEM_G;                                /* 两端截断 */
+        b.grid[5][2] = GEM_G;
+
+        match_scan(&b, &scan);
+        CHECK(scan.crossed >= 1, "横三与竖三形成交叉");
+        for (int i = 0; i < scan.special_count; ++i) {
+            if (scan.special_kind[i] == FX_BOMB &&
+                scan.special_pos[i].r == 3 && scan.special_pos[i].c == 2) {
+                bomb = 1;
+                CHECK(scan.special_color[i] == GEM_R, "炸弹底色取同段普通宝石红色");
+            }
+        }
+        CHECK(bomb, "交叉格生成了炸弹");
+
+        /* 交叉格本身是无底色特效时，不能再当通配符生成炸弹 */
+        quiet_board(&b);
+        match_reset();
+        b.grid[3][1] = GEM_R;
+        b.grid[3][2] = GEM_CROSS;
+        b.grid[3][3] = GEM_R;
+        b.grid[2][2] = GEM_R;
+        b.grid[4][2] = GEM_R;
+        b.grid[1][2] = GEM_G;
+        b.grid[5][2] = GEM_G;
+        match_scan(&b, &scan);
+        CHECK(scan.crossed == 0, "无底色交叉特效不构成 T/L 炸弹");
     }
 
     printf("== 17. 特殊宝石下落后保留类型和底色 ==\n");

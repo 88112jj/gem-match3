@@ -151,6 +151,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
     undo_push(&g->undo, g);
     go(g, ST_SWAP);
     board_swap(&g->b, a, b);
+    match_sync(&g->b);            /* 交换后特效元数据跟着格子走，match_scan 才能按底色判定 */
     g->moves_left--;
 
     go(g, ST_VALIDATE);
