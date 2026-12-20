@@ -294,13 +294,11 @@ static int phase_percent(DWORD duration)
 
 static void landing_bounce(int pct, int *dx, int *dy)
 {
-    *dx = 0;
-    *dy = 0;
     if (pct <= 82) return;
     {
         int t = pct - 82;
-        *dy = -(18 - t) * 6 / 18;                 /* 落地后向上轻微回弹 */
-        if (t > 9) *dx = ((t / 5) & 1) ? 2 : -2;  /* 落地横向小抖动 */
+        *dy += -(18 - t) * 6 / 18;                 /* 在插值位置上叠加上扬回弹 */
+        if (t > 9) *dx += ((t / 5) & 1) ? 2 : -2;  /* 落地横向小抖动 */
     }
 }
 
