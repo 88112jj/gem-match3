@@ -164,15 +164,35 @@ gem_t match_fx_color(cell_t p)
 }
 
 /* ========== 核心 1：扫描，找横≥3 / 竖≥3 的段 ==========
- * 与旧版的关键差别：特效宝石当作“通配符”参与连续段——它自身没有
- * 可靠底色（交换可能让旁路表滞后），所以它可以出现在段的开头、中间
- * 或末尾，只要和同色普通宝石连成≥3 就算作该段的一部分。这样特效生成
- * 后若已经满足消除条件，下一次级联就能把它消掉并激活。
+ * 特效格不再当万能色。grid 里的 6/7/8 只是“这里有特效”的标记，
+ * 真实底色在 s_fx 旁路表里；只有底色为 1..5 且与普通宝石同色时，
+ * 特效格才能一起计入 3/4 段。底色缺失的特效格不参与成段，
+ * 避免 R [特效] R 这种相邻交换把特效误消掉。
  * 生成规则：横/竖 4 连 → 直线；≥5 连 → 彩虹；横≥3 与竖≥3 交叉 → 炸弹。
  * 复杂度 O(行数×列数)=O(64)。 */
 
+/* 取格子能参与的“底色”：普通宝石用自己的值；特效只有在旁路表
+   明确记录了 1..5 的原底色时才算同色格。返回 0 表示该格不成段。 */
+static int cell_run_color(const board_t* b, int r, int c, gem_t* color)
+{
+    gem_t g = b->grid[r][c];
+
+    if (g > GEM_EMPTY && g < GEM_CROSS) {
+        *color = g;
+        return 1;
+    }
+    if (g >= GEM_CROSS && s_fx[r][c].kind != FX_NONE &&
+        s_fx[r][c].color > GEM_EMPTY && s_fx[r][c].color < GEM_CROSS) {
+        *color = s_fx[r][c].color;
+        return 1;
+    }
+    return 0;
+}
+
 void match_scan(const board_t* b, match_result_t* out)
 {
+    gem_t row_color[MAX_CELLS], col_color[MAX_CELLS];
+
     out->cells.count = 0;
     out->cells.bits = 0;
     out->runs = 0;
@@ -180,43 +200,32 @@ void match_scan(const board_t* b, match_result_t* out)
     out->special_count = 0;
     out->row_bits = 0;
     out->col_bits = 0;
+    memset(row_color, 0, sizeof row_color);
+    memset(col_color, 0, sizeof col_color);
 
-    /* ---- 横向扫描：逐行找连续同色段（特效格视为通配符） ----
-       特效宝石可能出现在段首，例如 [特效, R, R]。此时要向后找到第一颗
-       普通宝石当作本段颜色，并把前面的特效格一起算进段内，否则它既不会
-       被消除，也不会在生成后的下一次级联里激活。 */
+    /* ---- 横向扫描：逐行找连续同色段（特效按旁路表底色参与） ---- */
     for (int r = 0; r < BOARD_ROWS; ++r) {
         int c = 0;
         while (c < BOARD_COLS) {
-            gem_t first = b->grid[r][c];
-            if (first == GEM_EMPTY) { ++c; continue; }
+            gem_t color;
+            if (!cell_run_color(b, r, c, &color)) { ++c; continue; }
 
             int start = c;
-            gem_t color = first;
-            if (first >= GEM_CROSS) {
-                int probe = c;
-                while (probe < BOARD_COLS && b->grid[r][probe] >= GEM_CROSS) ++probe;
-                if (probe >= BOARD_COLS || b->grid[r][probe] == GEM_EMPTY) {
-                    c = probe;
-                    continue;
-                }
-                color = b->grid[r][probe];
-                c = probe;
+            int end = c + 1;
+            while (end < BOARD_COLS) {
+                gem_t next_color;
+                if (cell_run_color(b, r, end, &next_color) && next_color == color) ++end;
+                else break;
             }
-
-            while (c < BOARD_COLS) {
-                gem_t g = b->grid[r][c];
-                if (g >= GEM_CROSS) { ++c; continue; }   /* 通配符，延续当前段 */
-                if (g == color) { ++c; continue; }
-                break;
-            }
-            int len = c - start;
+            int len = end - start;
 
             if (len >= 3) {
                 ++out->runs;
-                /* 特效通配符格也要进消除集合：只有“在消除范围内”才能被激活 */
-                for (int k = start; k < c; ++k)
-                    out->row_bits |= 1ULL << (r * BOARD_COLS + k);
+                for (int k = start; k < end; ++k) {
+                    int id = r * BOARD_COLS + k;
+                    out->row_bits |= 1ULL << id;
+                    row_color[id] = color;   /* 炸弹取色用同段普通宝石的底色 */
+                }
 
 #if MATCH_ENABLE_SPECIAL
                 if (len >= 5) {
@@ -228,42 +237,33 @@ void match_scan(const board_t* b, match_result_t* out)
                 }
 #endif
             }
+            c = end;
         }
     }
 
-    /* ---- 纵向扫描：逐列，逻辑与横向对称（同样支持段首特效通配） ---- */
+    /* ---- 纵向扫描：逐列，逻辑与横向对称 ---- */
     for (int c = 0; c < BOARD_COLS; ++c) {
         int r = 0;
         while (r < BOARD_ROWS) {
-            gem_t first = b->grid[r][c];
-            if (first == GEM_EMPTY) { ++r; continue; }
+            gem_t color;
+            if (!cell_run_color(b, r, c, &color)) { ++r; continue; }
 
             int start = r;
-            gem_t color = first;
-            if (first >= GEM_CROSS) {
-                int probe = r;
-                while (probe < BOARD_ROWS && b->grid[probe][c] >= GEM_CROSS) ++probe;
-                if (probe >= BOARD_ROWS || b->grid[probe][c] == GEM_EMPTY) {
-                    r = probe;
-                    continue;
-                }
-                color = b->grid[probe][c];
-                r = probe;
+            int end = r + 1;
+            while (end < BOARD_ROWS) {
+                gem_t next_color;
+                if (cell_run_color(b, end, c, &next_color) && next_color == color) ++end;
+                else break;
             }
-
-            while (r < BOARD_ROWS) {
-                gem_t g = b->grid[r][c];
-                if (g >= GEM_CROSS) { ++r; continue; }
-                if (g == color) { ++r; continue; }
-                break;
-            }
-            int len = r - start;
+            int len = end - start;
 
             if (len >= 3) {
                 ++out->runs;
-                /* 同上：特效通配符格进消除集合，才能被激活 */
-                for (int k = start; k < r; ++k)
-                    out->col_bits |= 1ULL << (k * BOARD_COLS + c);
+                for (int k = start; k < end; ++k) {
+                    int id = k * BOARD_COLS + c;
+                    out->col_bits |= 1ULL << id;
+                    col_color[id] = color;   /* 炸弹取色用同段普通宝石的底色 */
+                }
 
 #if MATCH_ENABLE_SPECIAL
                 if (len >= 5) {
@@ -275,6 +275,7 @@ void match_scan(const board_t* b, match_result_t* out)
                 }
 #endif
             }
+            r = end;
         }
     }
 
@@ -285,14 +286,19 @@ void match_scan(const board_t* b, match_result_t* out)
             out->cells.cells[out->cells.count++] = (cell_t){ id / BOARD_COLS, id % BOARD_COLS };
     }
 
-    /* ---- T/L 型：横≥3 段与竖≥3 段的交叉格 → 炸弹（强度高于直线） ---- */
+    /* ---- T/L 型：横≥3 段与竖≥3 段的交叉格 → 炸弹（强度高于直线） ----
+       颜色取同段普通宝石的底色，不能取 grid 里的 6/7/8 特效标记，
+       否则 D 的 gem_visual 只认 1..5，会画成纯色方块。 */
     uint64_t cross = out->row_bits & out->col_bits;
     for (int id = 0; id < MAX_CELLS; ++id) {
         if (cross & (1ULL << id)) {
             ++out->crossed;
 #if MATCH_ENABLE_SPECIAL
             cell_t p = (cell_t){ id / BOARD_COLS, id % BOARD_COLS };
-            gem_t color = b->grid[p.r][p.c];
+            gem_t color = row_color[id] != GEM_EMPTY ? row_color[id] : col_color[id];
+            if (color == GEM_EMPTY && s_fx[p.r][p.c].kind != FX_NONE)
+                color = s_fx[p.r][p.c].color;
+            if (color >= GEM_CROSS) color = GEM_EMPTY;   /* 兜底：绝不把特效标记当颜色 */
             mark_special(out, p, FX_BOMB, color);
 #endif
         }

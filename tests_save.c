@@ -31,7 +31,8 @@ int main(void)
     levelmap_on_clear(&p, 0);
     int next = levelmap_next(0, 0);
     assert(next >= 0 && next < MAX_LEVELS && p.levels[next].unlocked);
-    assert(shop_buy(&p, 0) && p.items[0] == 1);
+    /* 商店规则已移交 D 的 shop.c；这里只给档案一个等价的状态变化（果-1、提示券+1），继续测存档 */
+    p.berries -= 1; p.items[0] = 1;
     assert(profile_save(&p, path) && profile_load(&loaded, path));
     assert(memcmp(&loaded, &p, sizeof p) == 0);
     printf("PASS: levels=%d capacity=%d stars=%d berries=%d items[0]=%d\n",

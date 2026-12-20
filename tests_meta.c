@@ -95,38 +95,7 @@ int main(void)
         CHECK(meta_add_berries(0, 3) == 0, "空指针安全");
     }
 
-    printf("== 6. 商店：价格与能否购买 ================\n");
-    {
-        profile_t p; meta_profile_init(&p);
-        CHECK(shop_price(0) == 1 && shop_price(1) == 3 && shop_price(2) == 2, "三种商品价格：1 / 3 / 2");
-        CHECK(shop_price(-1) == -1 && shop_price(99) == -1, "非法商品 id → -1");
-        CHECK(shop_can_buy(&p, 0) == 0, "果为 0 时买不起任何东西");
-        p.berries = 1;
-        CHECK(shop_can_buy(&p, 0) == 1, "1 果：买得起提示券（1 果）");
-        CHECK(shop_can_buy(&p, 1) == 0, "1 果：买不起锤子（3 果）");
-        CHECK(shop_can_buy(&p, 99) == 0, "非法商品 id 不能买");
-        CHECK(shop_can_buy(0, 0) == 0, "空指针安全");
-    }
-
-    printf("== 7. 商店：购买 / 使用 ====================\n");
-    {
-        profile_t p; meta_profile_init(&p);
-        p.berries = 5;
-        CHECK(shop_buy(&p, 1) == 1, "5 果买锤子（3 果）成功");
-        CHECK(p.berries == 2 && p.items[1] == 1, "余额 2、锤子数 1");
-        CHECK(shop_buy(&p, 1) == 0, "余额 2 再买锤子（3 果）→ 失败");
-        CHECK(p.berries == 2 && p.items[1] == 1, "失败时不扣果、不加道具");
-        CHECK(shop_buy(&p, 0) == 1 && p.berries == 1 && p.items[0] == 1, "再买提示券（1 果）成功，余额 1");
-        CHECK(shop_buy(&p, 99) == 0, "非法商品 id 购买失败");
-        CHECK(shop_buy(0, 0) == 0, "空指针购买安全");
-
-        CHECK(shop_use_item(&p, 1) == 1, "用掉一个锤子成功");
-        CHECK(p.items[1] == 0, "锤子数量 1 → 0");
-        CHECK(shop_use_item(&p, 1) == 0, "锤子为 0 时再用失败");
-        CHECK(shop_use_item(&p, 5) == 0, "非法道具 id 使用失败");
-    }
-
-    printf("== 8. controller_result：把本局结果交给结算 ===\n");
+    printf("== 6. controller_result：把本局结果交给结算 ===\n");
     {
         board_t init; crafted_board(&init);
         game_t g; game_new_with_board(&g, 0, 7u, &init);
@@ -142,28 +111,28 @@ int main(void)
         CHECK(r.score == g.score && r.score > 0, "得分与 game_t 一致");
         CHECK(r.win == 0, "未达标：win = 0");
 
-        g.score = 800;
+        g.score = 500;
         controller_result(&g, &r);
-        CHECK(r.win == 1, "达到目标分 800：win = 1");
+        CHECK(r.win == 1, "达到目标分（第1关 500）：win = 1");
 
         int stars = meta_rate(r.moves_left, r.moves_total);   /* 19/20 → 3 星 */
         CHECK(stars == 3, "剩 19/20 步 → 3 星");
         profile_t p; meta_profile_init(&p);
         int got = meta_finish_level(&p, r.level, stars);
         CHECK(got == 3 && p.levels[0].best_stars == 3, "结算：记 3 星 + 发 3 颗小红果");
-        CHECK(shop_buy(&p, 1) == 1 && p.items[1] == 1 && p.berries == 0, "3 颗果正好买一把锤子");
+        CHECK(p.berries == 3, "3 颗小红果已入账（商店规则由 D 的 tests_shop.c 覆盖）");
     }
 
-    printf("== 9. controller_result：收集类关卡 ========\n");
+    printf("== 7. controller_result：第 3 关（得分） ========\n");
     {
-        game_t g; game_new(&g, 2, 123u);            /* 10 关表里第 3 关是收集类 */
+        game_t g; game_new(&g, 2, 123u);            /* 10 关表：全部是得分关（数值用自动对局校准） */
         level_result_t r;
         controller_result(&g, &r);
-        CHECK(r.level == 2 && r.moves_total == 20, "第 3 关（收集）：总步数 20");
+        CHECK(r.level == 2 && r.moves_total == 20, "第 3 关：总步数 20");
         CHECK(r.win == 0, "初始未达标");
-        g.collected = g.target_count;               /* 收集满 */
+        g.score = 1000;
         controller_result(&g, &r);
-        CHECK(r.win == 1 && r.collected == r.target_count, "收集满 → win = 1");
+        CHECK(r.win == 1, "达到目标分 1000 → win = 1");
         controller_result(0, &r);                   /* 空指针：直接返回，不崩 */
         controller_result(&g, 0);
         CHECK(1, "空指针不崩（调用被忽略）");

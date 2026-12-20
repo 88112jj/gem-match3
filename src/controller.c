@@ -15,26 +15,26 @@ typedef struct {
 } level_cfg_t;
 
 static const level_cfg_t LEVELS[] = {
-    /* 第 1 关 入门：较低目标分 */
-    { GOAL_SCORE, 20, 500, GEM_EMPTY, 0 },
-    /* 第 2 关 得分 */
-    { GOAL_SCORE, 20, 800, GEM_EMPTY, 0 },
-    /* 第 3 关 收集红色 */
-    { GOAL_COLLECT, 20, 0, GEM_R, 14 },
-    /* 第 4 关 得分 */
-    { GOAL_SCORE, 22, 1300, GEM_EMPTY, 0 },
-    /* 第 5 关 收集黄色 */
-    { GOAL_COLLECT, 22, 0, GEM_Y, 17 },
-    /* 第 6 关 得分 */
-    { GOAL_SCORE, 24, 1600, GEM_EMPTY, 0 },
-    /* 第 7 关 收集紫色 */
-    { GOAL_COLLECT, 24, 0, GEM_P, 22 },
-    /* 第 8 关 得分 */
-    { GOAL_SCORE, 26, 2000, GEM_EMPTY, 0 },
-    /* 第 9 关 收集绿色 */
-    { GOAL_COLLECT, 26, 0, GEM_G, 26 },
-    /* 第 10 关 终关 */
-    { GOAL_SCORE, 28, 2400, GEM_EMPTY, 0 },
+    /* 第 1 关：得分目标 */
+    { GOAL_SCORE,   20, 500, GEM_EMPTY, 0 },
+    /* 第 2 关：得分目标 */
+    { GOAL_SCORE,   20, 800, GEM_EMPTY, 0 },
+    /* 第 3 关：得分目标 */
+    { GOAL_SCORE,   20, 1000, GEM_EMPTY, 0 },
+    /* 第 4 关：得分目标 */
+    { GOAL_SCORE,   22, 1300, GEM_EMPTY, 0 },
+    /* 第 5 关：得分目标 */
+    { GOAL_SCORE,   22, 1400, GEM_EMPTY, 0 },
+    /* 第 6 关：得分目标 */
+    { GOAL_SCORE,   24, 1600, GEM_EMPTY, 0 },
+    /* 第 7 关：得分目标 */
+    { GOAL_SCORE,   24, 1700, GEM_EMPTY, 0 },
+    /* 第 8 关：得分目标 */
+    { GOAL_SCORE,   26, 2000, GEM_EMPTY, 0 },
+    /* 第 9 关：得分目标 */
+    { GOAL_SCORE,   26, 2100, GEM_EMPTY, 0 },
+    /* 第 10 关：得分目标 */
+    { GOAL_SCORE,   28, 2400, GEM_EMPTY, 0 },
 };
 #define LEVEL_COUNT ((int)(sizeof LEVELS / sizeof LEVELS[0]))
 
@@ -151,6 +151,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
     undo_push(&g->undo, g);
     go(g, ST_SWAP);
     board_swap(&g->b, a, b);
+    match_sync(&g->b);            /* 交换后特效元数据跟着格子走，match_scan 才能按底色判定 */
     g->moves_left--;
 
     go(g, ST_VALIDATE);
