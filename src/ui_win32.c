@@ -100,6 +100,7 @@ static HBITMAP g_map_shop_bmp = NULL;
 static HBITMAP g_map_berry_bmp = NULL;
 static HBITMAP g_shop_bg_bmp = NULL;
 static HBITMAP g_shop_detail_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
+static HBITMAP g_shop_label_bmp = NULL;   /* 主界面“小红果”原字，透明贴图 */
 static HBITMAP g_berry_digits_bmp = NULL;
 static HBITMAP g_gem_bmp[GEM_KIND_NUM] = { 0 };
 static HBITMAP g_shop_icon_bmp[SHOP_ITEM_KINDS] = { 0 };
@@ -1228,9 +1229,14 @@ static void paint_shop_detail(HDC hdc)
     StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
     SelectObject(g_sprite_dc, old);
 
-    draw_text(hdc, L"小红果", 662, 60, 68, 46, g_fMid, RGB(113, 66, 42),
-              DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    draw_berry_number(hdc, g_profile.berries, 752, 84);
+    /* “小红果”直接复用主界面底图的原字透明贴图，不另用字体重画；
+       源图 114×42 px，对应目标 76×28 逻辑像素（1470×1110 → 980×740 等比例）。 */
+    if (g_shop_label_bmp && g_sprite_dc) {
+        old = SelectObject(g_sprite_dc, g_shop_label_bmp);
+        TransparentBlt(hdc, 666, 86, 76, 28, g_sprite_dc, 0, 0, 114, 42, RGB(255, 0, 255));
+        SelectObject(g_sprite_dc, old);
+    }
+    draw_berry_number(hdc, g_profile.berries, 760, 100);
 
     /* 三张详情底图中“当前拥有：”的位置略有差异，数字从各自冒号后方左对齐落下。 */
     {
@@ -2203,6 +2209,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                               0, 0, LR_LOADFROMFILE);
         g_shop_bg_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\shop_bg.bmp", IMAGE_BITMAP,
                                             0, 0, LR_LOADFROMFILE);
+        g_shop_label_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\shop_berry_label.bmp", IMAGE_BITMAP,
+                                              0, 0, LR_LOADFROMFILE);
         {
             static const wchar_t *detail_file[SHOP_ITEM_KINDS] = {
                 L"assets\\shop_detail_0.bmp", L"assets\\shop_detail_1.bmp",
@@ -2327,6 +2335,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_shop_bg_bmp) {
             DeleteObject(g_shop_bg_bmp);
             g_shop_bg_bmp = NULL;
+        }
+        if (g_shop_label_bmp) {
+            DeleteObject(g_shop_label_bmp);
+            g_shop_label_bmp = NULL;
         }
         for (int i = 0; i < SHOP_ITEM_KINDS; ++i) {
             if (g_shop_detail_bmp[i]) {
