@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "src/meta.h"
+#include "src/shop.h"
 #include "src/controller.h"
 
 static int fails = 0;
