@@ -100,6 +100,7 @@ static HBITMAP g_map_shop_bmp = NULL;
 static HBITMAP g_map_berry_bmp = NULL;
 static HBITMAP g_shop_bg_bmp = NULL;
 static HBITMAP g_shop_detail_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
+static HBITMAP g_shop_success_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
 static HBITMAP g_shop_label_bmp = NULL;   /* 主界面“小红果”原字，透明贴图 */
 static HBITMAP g_berry_digits_bmp = NULL;
 static HBITMAP g_gem_bmp[GEM_KIND_NUM] = { 0 };
@@ -121,6 +122,7 @@ static int g_hover_back = 0;
 static int g_hover_buy = -1;
 static int g_shop_confirm = -1;   /* 正在确认购买的道具 id；-1 表示没有弹窗 */
 static int g_hover_confirm = 0;   /* 0 无，1 取消，2 确认购买 */
+static int g_shop_success = -1;   /* 购买成功页对应的道具 id；-1 表示未显示 */
 
 /* 一次结算只发一次奖：动画播完后由 settle_if_finished() 写入档案。 */
 static int g_result_handled = 0;
@@ -1098,6 +1100,12 @@ static int hit_shop_detail_buy(int x, int y)
     return x >= 690 && x < 930 && y >= 445 && y < 535;
 }
 
+/* 三张成功图的“确定”按钮都在底部中间，取三者并集并留一点描边余量。 */
+static int hit_shop_success_confirm(int x, int y)
+{
+    return x >= 345 && x < 645 && y >= 540 && y < 660;
+}
+
 static void draw_berry_icon(HDC hdc, int cx, int cy, int r)
 {
     if (g_map_berry_bmp && g_sprite_dc) {
@@ -1267,6 +1275,18 @@ static void paint_shop_detail(HDC hdc)
     }
 }
 
+/* 购买成功页：整张使用提供的三张结果图，文字已在图里，不再改写或叠加。 */
+static void paint_shop_success(HDC hdc)
+{
+    int id = g_shop_success;
+    HGDIOBJ old;
+    if (id < 0 || id >= SHOP_ITEM_KINDS || !g_shop_success_bmp[id] || !g_sprite_dc) return;
+    old = SelectObject(g_sprite_dc, g_shop_success_bmp[id]);
+    SetStretchBltMode(hdc, HALFTONE);
+    StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
+    SelectObject(g_sprite_dc, old);
+}
+
 /* 新版商店：用生成的整页货架图做底，叠回游戏自己的道具图标和实时数据。 */
 static void paint_shop_ai(HDC hdc)
 {
@@ -1297,6 +1317,10 @@ static void paint_shop_ai(HDC hdc)
 
 static void paint_shop(HDC hdc)
 {
+    if (g_shop_success >= 0) {
+        paint_shop_success(hdc);
+        return;
+    }
     if (g_shop_bg_bmp && g_sprite_dc) {
         paint_shop_ai(hdc);
         return;
@@ -1904,6 +1928,7 @@ static void on_map_click(int x, int y)
         g_hover_buy = -1;
         g_hover_back = 0;
         g_shop_confirm = -1;
+        g_shop_success = -1;
         g_hover_confirm = 0;
         set_shop_msg(L"点击道具查看详情并购买吧！");
         return;
@@ -1925,6 +1950,7 @@ static void open_shop_from(screen_t from)
     g_hover_buy = -1;
     g_hover_back = 0;
     g_shop_confirm = -1;
+    g_shop_success = -1;
     g_hover_confirm = 0;
     set_shop_msg(L"点击道具查看详情并购买吧！");
 }
@@ -1936,6 +1962,7 @@ static void close_shop(void)
     g_hover_back = 0;
     g_hover_level = -1;
     g_shop_confirm = -1;
+    g_shop_success = -1;
     g_hover_confirm = 0;
 }
 
@@ -1960,11 +1987,19 @@ static void buy_shop_item(int id)
     }
     swprintf(buf, 200, L"%ls +1 · 剩 %d 颗 · 已保存", name, g_profile.berries);
     set_shop_msg(buf);
+    g_shop_success = id;
     MessageBeep(MB_OK);
 }
 
 static void on_shop_click(int x, int y)
 {
+    if (g_shop_success >= 0) {
+        if (hit_shop_success_confirm(x, y)) {
+            g_shop_success = -1;
+            g_hover_confirm = 0;
+        }
+        return;
+    }
     if (g_shop_confirm >= 0) {
         if (hit_shop_detail_back(x, y)) {
             g_shop_confirm = -1;
@@ -2014,7 +2049,11 @@ static void on_mouse_move(int x, int y)
         g_hover_back = hit_rules_back_button(x, y);
     else
         g_hover_back = 0;
-    if (g_screen == SCR_SHOP && g_shop_confirm >= 0) {
+    if (g_screen == SCR_SHOP && g_shop_success >= 0) {
+        g_hover_buy = -1;
+        g_hover_back = 0;
+        g_hover_confirm = 0;
+    } else if (g_screen == SCR_SHOP && g_shop_confirm >= 0) {
         g_hover_buy = -1;
         g_hover_back = 0;
         g_hover_confirm = hit_shop_detail_back(x, y) ? 1
@@ -2085,6 +2124,10 @@ static void on_click(int x, int y)
 static void on_key(WPARAM key)
 {
     settle_if_finished();
+    if (g_shop_success >= 0) {
+        if (key == VK_RETURN || key == VK_SPACE || key == VK_ESCAPE) g_shop_success = -1;
+        return;
+    }
     if (key == VK_F1 && g_anim.kind == ANIM_NONE) {
         if (g_screen == SCR_RULES) {
             g_screen = g_rules_return;
@@ -2223,6 +2266,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_shop_detail_bmp[i] = (HBITMAP)LoadImageW(NULL, detail_file[i], IMAGE_BITMAP,
                                                             0, 0, LR_LOADFROMFILE);
         }
+        {
+            static const wchar_t *success_file[SHOP_ITEM_KINDS] = {
+                L"assets\\shop_success_0.bmp", L"assets\\shop_success_1.bmp",
+                L"assets\\shop_success_2.bmp"
+            };
+            for (int i = 0; i < SHOP_ITEM_KINDS; ++i)
+                g_shop_success_bmp[i] = (HBITMAP)LoadImageW(NULL, success_file[i], IMAGE_BITMAP,
+                                                             0, 0, LR_LOADFROMFILE);
+        }
         g_berry_digits_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\berry_digits.bmp", IMAGE_BITMAP,
                                                  0, 0, LR_LOADFROMFILE);
         g_sprite_dc = CreateCompatibleDC(NULL);
@@ -2347,6 +2399,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_shop_detail_bmp[i]) {
                 DeleteObject(g_shop_detail_bmp[i]);
                 g_shop_detail_bmp[i] = NULL;
+            }
+            if (g_shop_success_bmp[i]) {
+                DeleteObject(g_shop_success_bmp[i]);
+                g_shop_success_bmp[i] = NULL;
             }
         }
         if (g_berry_digits_bmp) {
