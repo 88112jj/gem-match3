@@ -104,6 +104,7 @@ static HBITMAP g_shop_detail_disabled_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL 
 static HBITMAP g_shop_success_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
 static HBITMAP g_shop_label_bmp = NULL;   /* 主界面“小红果”原字，透明贴图 */
 static HBITMAP g_berry_digits_bmp = NULL;
+static HBITMAP g_berry_digits_large_bmp = NULL;   /* 详情页大号拥有量：高清字模，避免放大发糊 */
 static HBITMAP g_gem_bmp[GEM_KIND_NUM] = { 0 };
 static HBITMAP g_shop_icon_bmp[SHOP_ITEM_KINDS] = { 0 };
 static HDC g_sprite_dc = NULL;
@@ -254,20 +255,56 @@ static void draw_text(HDC hdc, const wchar_t *s, int x, int y, int w, int h,
     DrawTextW(hdc, s, -1, &rc, flags);
 }
 
-/* 参考图同款 0–9 水彩字形。按上下文拉伸到与相邻文字协调的大小。 */
+/* 详情页大号拥有量使用 36×45 的预乘 BGRA 高清字模。
+   大号字形在 150% 缩放时正好 1:1 贴到屏幕像素，并用 AlphaBlend 保留柔和边缘，
+   不再把 24×30 的低分辨率字模临时放大 / 抠色。 */
+static HBITMAP load_berry_digits_large(void)
+{
+    BITMAPINFO bmi;
+    unsigned char *bits = NULL;
+    HBITMAP bmp;
+    FILE *fp = fopen("assets\\berry_digits_large.bgra", "rb");
+    if (!fp) return NULL;
+    memset(&bmi, 0, sizeof bmi);
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = 360;
+    bmi.bmiHeader.biHeight = -45;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    bmp = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    if (!bmp || fread(bits, 1, 360u * 45u * 4u, fp) != 360u * 45u * 4u) {
+        if (bmp) DeleteObject(bmp);
+        fclose(fp);
+        return NULL;
+    }
+    fclose(fp);
+    return bmp;
+}
+
+/* 参考图同款 0–9 水彩字形。小额余额仍用原 24×30 字模；详情页大号拥有量用高清字模。 */
 static void draw_berry_digits_sized(HDC hdc, int value, int x, int y, int cw, int ch)
 {
     wchar_t buf[16];
     int n = swprintf(buf, 16, L"%d", value);
     if (n <= 0) return;
-    if (g_berry_digits_bmp && g_sprite_dc) {
-        HGDIOBJ old = SelectObject(g_sprite_dc, g_berry_digits_bmp);
-        SetStretchBltMode(hdc, HALFTONE);
+    int use_large = cw >= 24 && g_berry_digits_large_bmp != NULL;
+    HBITMAP digits_bmp = use_large ? g_berry_digits_large_bmp : g_berry_digits_bmp;
+    if (digits_bmp && g_sprite_dc) {
+        HGDIOBJ old = SelectObject(g_sprite_dc, digits_bmp);
+        int sw = use_large ? 36 : 24;
+        int sh = use_large ? 45 : 30;
+        BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        if (!use_large) SetStretchBltMode(hdc, HALFTONE);
         for (int i = 0; i < n; ++i) {
             int d = buf[i] - L'0';
             if (d < 0 || d > 9) continue;
-            TransparentBlt(hdc, x + i * cw, y, cw, ch, g_sprite_dc,
-                           d * 24, 0, 24, 30, RGB(255, 0, 255));
+            if (use_large)
+                AlphaBlend(hdc, x + i * cw, y, cw, ch, g_sprite_dc,
+                           d * sw, 0, sw, sh, blend);
+            else
+                TransparentBlt(hdc, x + i * cw, y, cw, ch, g_sprite_dc,
+                               d * sw, 0, sw, sh, RGB(255, 0, 255));
         }
         SelectObject(g_sprite_dc, old);
     } else {
@@ -2290,6 +2327,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         g_berry_digits_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\berry_digits.bmp", IMAGE_BITMAP,
                                                  0, 0, LR_LOADFROMFILE);
+        g_berry_digits_large_bmp = load_berry_digits_large();
         g_sprite_dc = CreateCompatibleDC(NULL);
         {
             static const wchar_t *gem_file[GEM_KIND_NUM] = {
@@ -2425,6 +2463,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_berry_digits_bmp) {
             DeleteObject(g_berry_digits_bmp);
             g_berry_digits_bmp = NULL;
+        }
+        if (g_berry_digits_large_bmp) {
+            DeleteObject(g_berry_digits_large_bmp);
+            g_berry_digits_large_bmp = NULL;
         }
         if (g_sprite_dc) {
             DeleteDC(g_sprite_dc);
