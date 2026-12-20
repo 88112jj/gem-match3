@@ -1257,8 +1257,8 @@ static void paint_shop_detail(HDC hdc)
                                 own_x[id], own_cy[id] - 15, 24, 30);
     }
 
-    /* 默认保留详情图自带的提示条。购买反馈沿用原图的圆角底框、警示图标和
-       文字区；只重绘右侧文字，不另起一块颜色和边框都不同的白条。 */
+    /* 默认保留详情图自带的提示条。余额不足等失败提示沿用原图的圆角底框、
+       警示图标和文字区；成功购买不在这里叠字，直接用整张成功页展示。 */
     if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
         static const COLORREF notice_bg[SHOP_ITEM_KINDS] = {
             RGB(253, 235, 198), RGB(254, 232, 198), RGB(253, 229, 195)
@@ -1985,8 +1985,8 @@ static void buy_shop_item(int id)
         MessageBeep(MB_ICONHAND);
         return;
     }
-    swprintf(buf, 200, L"%ls +1 · 剩 %d 颗 · 已保存", name, g_profile.berries);
-    set_shop_msg(buf);
+    /* 购买结果由成功页完整展示；返回详情后仍显示底图原有提示，不再叠另一条购买提示。 */
+    set_shop_msg(L"点击道具查看详情并购买吧！");
     g_shop_success = id;
     MessageBeep(MB_OK);
 }
