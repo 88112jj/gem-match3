@@ -1301,7 +1301,8 @@ static void paint_shop_ai(HDC hdc)
     SelectObject(g_sprite_dc, old);
 
     /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
-    draw_berry_number(hdc, g_profile.berries, 760, 100);
+    /* 高清主界面底图已去掉固定的“23”，余额按新图原数字的位置实时绘制。 */
+    draw_berry_number(hdc, g_profile.berries, 763, 98);
 
     /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
     if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
