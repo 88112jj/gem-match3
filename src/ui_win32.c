@@ -88,6 +88,7 @@ static cell_t g_hint_b = { -1, -1 };
 static wchar_t g_msg[160] = L"";
 static HFONT g_fTitle, g_fBig, g_fMid, g_fSmall;
 static HFONT g_fLetter, g_fFx;
+static HFONT g_fNotice;
 static HBRUSH g_brGem[GEM_KIND_NUM];
 static HBRUSH g_brGemTrail[GEM_KIND_NUM];   /* 下落拖影用的浅色宝石笔刷 */
 static HBRUSH g_brBg, g_brPanel;
@@ -249,13 +250,11 @@ static void draw_text(HDC hdc, const wchar_t *s, int x, int y, int w, int h,
     DrawTextW(hdc, s, -1, &rc, flags);
 }
 
-/* 小红果余额和道具拥有量统一用参考图同款 0–9 字形（每格 16×20 逻辑像素）。
-   x/y 是数字串左上角，便于让标签后用同一字体的数量左对齐。 */
-static void draw_berry_digits_at(HDC hdc, int value, int x, int y)
+/* 参考图同款 0–9 水彩字形。按上下文拉伸到与相邻文字协调的大小。 */
+static void draw_berry_digits_sized(HDC hdc, int value, int x, int y, int cw, int ch)
 {
     wchar_t buf[16];
     int n = swprintf(buf, 16, L"%d", value);
-    const int cw = 16, ch = 20;
     if (n <= 0) return;
     if (g_berry_digits_bmp && g_sprite_dc) {
         HGDIOBJ old = SelectObject(g_sprite_dc, g_berry_digits_bmp);
@@ -271,6 +270,12 @@ static void draw_berry_digits_at(HDC hdc, int value, int x, int y)
         draw_text(hdc, buf, x, y, n * cw, ch, g_fMid,
                   RGB(121, 66, 43), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
+}
+
+/* 余额用的紧凑数字：x/y 是数字串左上角，便于在标签后左对齐。 */
+static void draw_berry_digits_at(HDC hdc, int value, int x, int y)
+{
+    draw_berry_digits_sized(hdc, value, x, y, 16, 20);
 }
 
 /* 居中版本：cx/cy 是整串数字（不是单个数字格）的中心。 */
@@ -1231,16 +1236,24 @@ static void paint_shop_detail(HDC hdc)
     {
         static const int own_x[SHOP_ITEM_KINDS] = { 744, 734, 740 };
         static const int own_cy[SHOP_ITEM_KINDS] = { 380, 383, 387 };
-        draw_berry_digits_at(hdc, g_profile.items[id], own_x[id], own_cy[id] - 10);
+        draw_berry_digits_sized(hdc, g_profile.items[id],
+                                own_x[id], own_cy[id] - 15, 24, 30);
     }
 
-    /* 默认保留详情图自身的底部说明；购买后才用一条结果提示盖住。 */
+    /* 默认保留详情图自带的提示条。购买反馈沿用原图的圆角底框、警示图标和
+       文字区；只重绘右侧文字，不另起一块颜色和边框都不同的白条。 */
     if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
-        HBRUSH bar = CreateSolidBrush(RGB(255, 247, 224));
-        draw_round_rect(hdc, 124, 568, 746, 64, bar);
+        static const COLORREF notice_bg[SHOP_ITEM_KINDS] = {
+            RGB(253, 235, 198), RGB(254, 232, 198), RGB(253, 229, 195)
+        };
+        static const COLORREF notice_ink[SHOP_ITEM_KINDS] = {
+            RGB(171, 104, 60), RGB(187, 112, 70), RGB(190, 120, 76)
+        };
+        HBRUSH bar = CreateSolidBrush(notice_bg[id]);
+        draw_round_rect(hdc, 282, 580, 444, 48, bar);
         DeleteObject(bar);
-        draw_text(hdc, g_shop_msg, 136, 568, 722, 64, g_fMid,
-                  RGB(127, 79, 33),
+        /* 文字框比清字底块宽，长句（“洗牌券 +1 · 剩 N 颗 · 已保存”）也能完整显示。 */
+        draw_text(hdc, g_shop_msg, 240, 580, 540, 48, g_fNotice, notice_ink[id],
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 }
@@ -2161,6 +2174,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_fSmall  = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fLetter = CreateFontW(-26, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fFx     = CreateFontW(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
+        g_fNotice = CreateFontW(-28, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fStar   = CreateFontW(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_fStarBig = CreateFontW(-56, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_brBg    = CreateSolidBrush(RGB(255, 250, 239));
@@ -2347,6 +2361,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_fStarBig) {
             DeleteObject(g_fStarBig);
             g_fStarBig = NULL;
+        }
+        if (g_fNotice) {
+            DeleteObject(g_fNotice);
+            g_fNotice = NULL;
         }
         PostQuitMessage(0);
         return 0;
