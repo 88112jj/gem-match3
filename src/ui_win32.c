@@ -249,8 +249,9 @@ static void draw_text(HDC hdc, const wchar_t *s, int x, int y, int w, int h,
     DrawTextW(hdc, s, -1, &rc, flags);
 }
 
-/* 小红果余额统一用参考图同款 0–9 字形：把水彩数字裁成透明贴图后居中叠回。 */
-static void draw_berry_number(HDC hdc, int value, int cx, int cy)
+/* 小红果余额和道具拥有量统一用参考图同款 0–9 字形（每格 16×20 逻辑像素）。
+   x/y 是数字串左上角，便于让标签后用同一字体的数量左对齐。 */
+static void draw_berry_digits_at(HDC hdc, int value, int x, int y)
 {
     wchar_t buf[16];
     int n = swprintf(buf, 16, L"%d", value);
@@ -259,7 +260,6 @@ static void draw_berry_number(HDC hdc, int value, int cx, int cy)
     if (g_berry_digits_bmp && g_sprite_dc) {
         HGDIOBJ old = SelectObject(g_sprite_dc, g_berry_digits_bmp);
         SetStretchBltMode(hdc, HALFTONE);
-        int x = cx - n * cw / 2, y = cy - ch / 2;
         for (int i = 0; i < n; ++i) {
             int d = buf[i] - L'0';
             if (d < 0 || d > 9) continue;
@@ -268,9 +268,19 @@ static void draw_berry_number(HDC hdc, int value, int cx, int cy)
         }
         SelectObject(g_sprite_dc, old);
     } else {
-        draw_text(hdc, buf, cx - 40, cy - 20, 80, 40, g_fMid,
+        draw_text(hdc, buf, x, y, n * cw, ch, g_fMid,
                   RGB(121, 66, 43), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
+}
+
+/* 居中版本：cx/cy 是整串数字（不是单个数字格）的中心。 */
+static void draw_berry_number(HDC hdc, int value, int cx, int cy)
+{
+    wchar_t buf[16];
+    int n = swprintf(buf, 16, L"%d", value);
+    const int cw = 16, ch = 20;
+    if (n <= 0) return;
+    draw_berry_digits_at(hdc, value, cx - n * cw / 2, cy - ch / 2);
 }
 
 static int ease100(int pct)
@@ -998,7 +1008,7 @@ static void paint_map(HDC hdc)
             SelectObject(hdc, oldPen);
             DeleteObject(glow);
         }
-        draw_berry_number(hdc, g_profile.berries, 718, 72);
+        draw_berry_number(hdc, g_profile.berries, 718, 70);
     }
 
     /* 没有动态消息时保留生成图自带的底部提示；只有关卡返回等结果才临时盖一层。 */
@@ -1202,7 +1212,6 @@ static void draw_shop_confirm(HDC hdc)
 static void paint_shop_detail(HDC hdc)
 {
     int id = g_shop_confirm;
-    wchar_t buf[120];
     HGDIOBJ old;
     if (id < 0 || id >= SHOP_ITEM_KINDS) return;
     if (!g_shop_detail_bmp[id] || !g_sprite_dc) {
@@ -1216,11 +1225,14 @@ static void paint_shop_detail(HDC hdc)
 
     draw_text(hdc, L"小红果", 662, 60, 68, 46, g_fMid, RGB(113, 66, 42),
               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-    draw_berry_number(hdc, g_profile.berries, 760, 82);
+    draw_berry_number(hdc, g_profile.berries, 752, 84);
 
-    swprintf(buf, 40, L"%d", g_profile.items[id]);
-    draw_text(hdc, buf, 742, 348, 54, 42, g_fMid, RGB(103, 66, 41),
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    /* 三张详情底图中“当前拥有：”的位置略有差异，数字从各自冒号后方左对齐落下。 */
+    {
+        static const int own_x[SHOP_ITEM_KINDS] = { 744, 734, 740 };
+        static const int own_cy[SHOP_ITEM_KINDS] = { 380, 383, 387 };
+        draw_berry_digits_at(hdc, g_profile.items[id], own_x[id], own_cy[id] - 10);
+    }
 
     /* 默认保留详情图自身的底部说明；购买后才用一条结果提示盖住。 */
     if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
@@ -1247,7 +1259,7 @@ static void paint_shop_ai(HDC hdc)
     SelectObject(g_sprite_dc, old);
 
     /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
-    draw_berry_number(hdc, g_profile.berries, 760, 99);
+    draw_berry_number(hdc, g_profile.berries, 760, 100);
 
     /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
     if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
