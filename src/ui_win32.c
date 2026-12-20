@@ -254,7 +254,7 @@ static void draw_berry_number(HDC hdc, int value, int cx, int cy)
 {
     wchar_t buf[16];
     int n = swprintf(buf, 16, L"%d", value);
-    const int cw = 18, ch = 22;
+    const int cw = 16, ch = 20;
     if (n <= 0) return;
     if (g_berry_digits_bmp && g_sprite_dc) {
         HGDIOBJ old = SelectObject(g_sprite_dc, g_berry_digits_bmp);
@@ -264,7 +264,7 @@ static void draw_berry_number(HDC hdc, int value, int cx, int cy)
             int d = buf[i] - L'0';
             if (d < 0 || d > 9) continue;
             TransparentBlt(hdc, x + i * cw, y, cw, ch, g_sprite_dc,
-                           d * 27, 0, 27, 33, RGB(255, 0, 255));
+                           d * 24, 0, 24, 30, RGB(255, 0, 255));
         }
         SelectObject(g_sprite_dc, old);
     } else {
