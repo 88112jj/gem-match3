@@ -1237,22 +1237,14 @@ static void paint_shop_detail(HDC hdc)
     StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
     SelectObject(g_sprite_dc, old);
 
-    /* “小红果”直接复用主界面底图的原字透明贴图，不另用字体重画。
-       三张详情图的胶囊框高度略有差异，逐张按各自框体的垂直中线摆放文字和余额。 */
-    static const int wallet_label_y[SHOP_ITEM_KINDS] = { 79, 72, 75 };
-    static const int wallet_value_y[SHOP_ITEM_KINDS] = { 93, 86, 89 };
-    if (g_shop_label_bmp && g_sprite_dc) {
-        old = SelectObject(g_sprite_dc, g_shop_label_bmp);
-        TransparentBlt(hdc, 666, wallet_label_y[id], 76, 28, g_sprite_dc,
-                       0, 0, 114, 42, RGB(255, 0, 255));
-        SelectObject(g_sprite_dc, old);
-    }
+    /* 高清详情底图自带“小红果”原字，只按各自的余额数字位置重绘实时数值。 */
+    static const int wallet_value_y[SHOP_ITEM_KINDS] = { 94, 86, 90 };
     draw_berry_number(hdc, g_profile.berries, 760, wallet_value_y[id]);
 
     /* 三张详情底图中“当前拥有：”的位置略有差异，数字从各自冒号后方左对齐落下。 */
     {
         static const int own_x[SHOP_ITEM_KINDS] = { 744, 734, 740 };
-        static const int own_cy[SHOP_ITEM_KINDS] = { 380, 383, 387 };
+        static const int own_cy[SHOP_ITEM_KINDS] = { 381, 382, 386 };
         draw_berry_digits_sized(hdc, g_profile.items[id],
                                 own_x[id], own_cy[id] - 15, 24, 30);
     }
