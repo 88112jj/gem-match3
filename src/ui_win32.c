@@ -7,6 +7,8 @@
 #include "levelmap.h"
 #include "save.h"
 
+#pragma comment(lib, "msimg32.lib")
+
 /* ============================================================
    ui_win32.c —— D 模块 v1.0
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
@@ -35,19 +37,30 @@
 #define SHOP_CARD_Y 126
 #define SHOP_CARD_X0 42
 
+/* 购买确认弹窗 */
+#define SHOP_CONFIRM_X 230
+#define SHOP_CONFIRM_Y 162
+#define SHOP_CONFIRM_W 520
+#define SHOP_CONFIRM_H 372
+#define SHOP_CONFIRM_CANCEL_X 278
+#define SHOP_CONFIRM_OK_X 532
+#define SHOP_CONFIRM_BTN_Y 444
+#define SHOP_CONFIRM_BTN_W 170
+#define SHOP_CONFIRM_BTN_H 50
+
 #define SHOP_BACK_X 620
 #define SHOP_BACK_Y 23
 #define SHOP_BACK_W 114
 #define SHOP_BACK_H 40
 
-#define MAP_SHOP_X 766
-#define MAP_SHOP_Y 4
-#define MAP_SHOP_W 62
-#define MAP_SHOP_H 62
-#define MAP_RULES_X 696
-#define MAP_RULES_Y 4
-#define MAP_RULES_W 62
-#define MAP_RULES_H 62
+#define MAP_SHOP_X 835
+#define MAP_SHOP_Y 35
+#define MAP_SHOP_W 68
+#define MAP_SHOP_H 68
+#define MAP_RULES_X 756
+#define MAP_RULES_Y 35
+#define MAP_RULES_W 68
+#define MAP_RULES_H 68
 
 #define MAP_BERRY_X 836
 #define MAP_BERRY_Y 7
@@ -75,6 +88,7 @@ static cell_t g_hint_b = { -1, -1 };
 static wchar_t g_msg[160] = L"";
 static HFONT g_fTitle, g_fBig, g_fMid, g_fSmall;
 static HFONT g_fLetter, g_fFx;
+static HFONT g_fNotice;
 static HBRUSH g_brGem[GEM_KIND_NUM];
 static HBRUSH g_brGemTrail[GEM_KIND_NUM];   /* 下落拖影用的浅色宝石笔刷 */
 static HBRUSH g_brBg, g_brPanel;
@@ -84,6 +98,13 @@ static HBITMAP g_bg_bmp = NULL;
 static HBITMAP g_map_help_bmp = NULL;
 static HBITMAP g_map_shop_bmp = NULL;
 static HBITMAP g_map_berry_bmp = NULL;
+static HBITMAP g_shop_bg_bmp = NULL;
+static HBITMAP g_shop_detail_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
+static HBITMAP g_shop_detail_disabled_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
+static HBITMAP g_shop_success_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
+static HBITMAP g_shop_label_bmp = NULL;   /* 主界面“小红果”原字，透明贴图 */
+static HBITMAP g_berry_digits_bmp = NULL;
+static HBITMAP g_berry_digits_large_bmp = NULL;   /* 详情页大号拥有量：高清字模，避免放大发糊 */
 static HBITMAP g_gem_bmp[GEM_KIND_NUM] = { 0 };
 static HBITMAP g_shop_icon_bmp[SHOP_ITEM_KINDS] = { 0 };
 static HDC g_sprite_dc = NULL;
@@ -96,11 +117,14 @@ static screen_t g_rules_return = SCR_MAP;
 static profile_t g_profile;
 static level_node_t g_level_nodes[LEVELMAP_MAX_NODES];
 static int g_level_node_count = 0;
-static wchar_t g_shop_msg[160] = L"点「购买」兑换，自动保存进度";
+static wchar_t g_shop_msg[160] = L"点击道具查看详情并购买吧！";
 static int g_hover_shop_entry = 0;
 static int g_hover_rules_btn = 0;
 static int g_hover_back = 0;
 static int g_hover_buy = -1;
+static int g_shop_confirm = -1;   /* 正在确认购买的道具 id；-1 表示没有弹窗 */
+static int g_hover_confirm = 0;   /* 0 无，1 取消，2 确认购买 */
+static int g_shop_success = -1;   /* 购买成功页对应的道具 id；-1 表示未显示 */
 
 /* 一次结算只发一次奖：动画播完后由 settle_if_finished() 写入档案。 */
 static int g_result_handled = 0;
@@ -231,6 +255,80 @@ static void draw_text(HDC hdc, const wchar_t *s, int x, int y, int w, int h,
     DrawTextW(hdc, s, -1, &rc, flags);
 }
 
+/* 详情页大号拥有量使用 36×45 的预乘 BGRA 高清字模。
+   大号字形在 150% 缩放时正好 1:1 贴到屏幕像素，并用 AlphaBlend 保留柔和边缘，
+   不再把 24×30 的低分辨率字模临时放大 / 抠色。 */
+static HBITMAP load_berry_digits_large(void)
+{
+    BITMAPINFO bmi;
+    unsigned char *bits = NULL;
+    HBITMAP bmp;
+    FILE *fp = fopen("assets\\berry_digits_large.bgra", "rb");
+    if (!fp) return NULL;
+    memset(&bmi, 0, sizeof bmi);
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = 360;
+    bmi.bmiHeader.biHeight = -45;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    bmp = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    if (!bmp || fread(bits, 1, 360u * 45u * 4u, fp) != 360u * 45u * 4u) {
+        if (bmp) DeleteObject(bmp);
+        fclose(fp);
+        return NULL;
+    }
+    fclose(fp);
+    return bmp;
+}
+
+/* 参考图同款 0–9 水彩字形。小额余额仍用原 24×30 字模；详情页大号拥有量用高清字模。 */
+static void draw_berry_digits_sized(HDC hdc, int value, int x, int y, int cw, int ch)
+{
+    wchar_t buf[16];
+    int n = swprintf(buf, 16, L"%d", value);
+    if (n <= 0) return;
+    int use_large = cw >= 24 && g_berry_digits_large_bmp != NULL;
+    HBITMAP digits_bmp = use_large ? g_berry_digits_large_bmp : g_berry_digits_bmp;
+    if (digits_bmp && g_sprite_dc) {
+        HGDIOBJ old = SelectObject(g_sprite_dc, digits_bmp);
+        int sw = use_large ? 36 : 24;
+        int sh = use_large ? 45 : 30;
+        BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        if (!use_large) SetStretchBltMode(hdc, HALFTONE);
+        for (int i = 0; i < n; ++i) {
+            int d = buf[i] - L'0';
+            if (d < 0 || d > 9) continue;
+            if (use_large)
+                AlphaBlend(hdc, x + i * cw, y, cw, ch, g_sprite_dc,
+                           d * sw, 0, sw, sh, blend);
+            else
+                TransparentBlt(hdc, x + i * cw, y, cw, ch, g_sprite_dc,
+                               d * sw, 0, sw, sh, RGB(255, 0, 255));
+        }
+        SelectObject(g_sprite_dc, old);
+    } else {
+        draw_text(hdc, buf, x, y, n * cw, ch, g_fMid,
+                  RGB(121, 66, 43), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+/* 余额用的紧凑数字：x/y 是数字串左上角，便于在标签后左对齐。 */
+static void draw_berry_digits_at(HDC hdc, int value, int x, int y)
+{
+    draw_berry_digits_sized(hdc, value, x, y, 16, 20);
+}
+
+/* 居中版本：cx/cy 是整串数字（不是单个数字格）的中心。 */
+static void draw_berry_number(HDC hdc, int value, int cx, int cy)
+{
+    wchar_t buf[16];
+    int n = swprintf(buf, 16, L"%d", value);
+    const int cw = 16, ch = 20;
+    if (n <= 0) return;
+    draw_berry_digits_at(hdc, value, cx - n * cw / 2, cy - ch / 2);
+}
+
 static int ease100(int pct)
 {
     if (pct < 0) return 0;
@@ -252,13 +350,11 @@ static int phase_percent(DWORD duration)
 
 static void landing_bounce(int pct, int *dx, int *dy)
 {
-    *dx = 0;
-    *dy = 0;
     if (pct <= 82) return;
     {
         int t = pct - 82;
-        *dy = -(18 - t) * 6 / 18;                 /* 落地后向上轻微回弹 */
-        if (t > 9) *dx = ((t / 5) & 1) ? 2 : -2;  /* 落地横向小抖动 */
+        *dy += -(18 - t) * 6 / 18;                 /* 在插值位置上叠加上扬回弹 */
+        if (t > 9) *dx += ((t / 5) & 1) ? 2 : -2;  /* 落地横向小抖动 */
     }
 }
 
@@ -748,10 +844,10 @@ static void map_node_xy(int id, int *x, int *y)
 {
     /* 按校园地图参考图上 10 个地标的相对位置换算，千分比避免浮点。 */
     static const int px[LEVELMAP_NODE_COUNT] = {
-        142, 204, 379, 526, 716, 648, 616, 763, 763, 889
+        136, 269, 403, 551, 708, 667, 637, 779, 787, 913
     };
     static const int py[LEVELMAP_NODE_COUNT] = {
-        478, 339, 488, 539, 147, 635, 713, 638, 729, 678
+        419, 320, 408, 514, 227, 589, 723, 647, 766, 715
     };
     *x = MAP_X + MAP_W * px[id] / 1000;
     *y = MAP_Y + MAP_H * py[id] / 1000;
@@ -815,7 +911,7 @@ static void draw_map_node(HDC hdc, int id, int hovered)
 
     /* 十关全部用同一套圆牌：同尺寸、同配色、同棕色描边，只显示数字。 */
     if (unlocked && (best == 0 || hovered)) {
-        int rx = 32, ry = 32;
+        int rx = 35, ry = 35;
         if (best == 0) {
             /* 16ms 定时器在重绘：让当前可挑战关卡的描边轻轻呼吸。 */
             DWORD phase = GetTickCount() % 1400;
@@ -843,12 +939,12 @@ static void draw_map_node(HDC hdc, int id, int hovered)
         HBRUSH inner = CreateSolidBrush(unlocked ? RGB(255, 224, 119) : RGB(230, 221, 207));
         HGDIOBJ old_brush = SelectObject(hdc, outer);
         HGDIOBJ old_pen = SelectObject(hdc, outer_pen);
-        Ellipse(hdc, x - 29, y - 29, x + 29, y + 29);
+        Ellipse(hdc, x - 33, y - 33, x + 33, y + 33);
         SelectObject(hdc, GetStockObject(NULL_PEN));
         SelectObject(hdc, fill);
-        Ellipse(hdc, x - 24, y - 24, x + 24, y + 24);
+        Ellipse(hdc, x - 28, y - 28, x + 28, y + 28);
         SelectObject(hdc, inner);
-        Ellipse(hdc, x - 20, y - 20, x + 20, y + 20);
+        Ellipse(hdc, x - 24, y - 24, x + 24, y + 24);
         SelectObject(hdc, old_pen);
         SelectObject(hdc, old_brush);
         DeleteObject(inner);
@@ -866,7 +962,7 @@ static void draw_map_node(HDC hdc, int id, int hovered)
 
     if (!unlocked) {
         /* 锁着的关卡用同款灰化圆牌，并在右下角叠一个小锁。 */
-        draw_lock_badge(hdc, x + 22, y + 20);
+        draw_lock_badge(hdc, x + 22, y + 22);
         return;
     }
 
@@ -936,105 +1032,38 @@ static void paint_map(HDC hdc)
         RestoreDC(hdc, saved);
     }
 
-    /* 地图铺满整窗；只保留右上角漂浮的玩法、商店、小红果按钮。 */
+    /* 新主界面已经画好标题、?, 商店袋和小红果框；这里只叠实时余额和悬停描边。 */
     {
-        if (g_map_help_bmp && g_sprite_dc) {
-            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_help_bmp);
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H,
-                       g_sprite_dc, 0, 0, 93, 93, SRCCOPY);
-            SelectObject(g_sprite_dc, old);
-            if (g_hover_rules_btn) {
-                HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
-                HGDIOBJ oldPen = SelectObject(hdc, glow);
-                HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Ellipse(hdc, MAP_RULES_X - 5, MAP_RULES_Y - 5,
-                        MAP_RULES_X + MAP_RULES_W + 5, MAP_RULES_Y + MAP_RULES_H + 5);
-                SelectObject(hdc, oldBrush);
-                SelectObject(hdc, oldPen);
-                DeleteObject(glow);
-            }
-        } else {
-            HBRUSH qbtn = CreateSolidBrush(g_hover_rules_btn
-                ? RGB(150, 123, 206) : RGB(121, 91, 185));
-            draw_round_rect(hdc, MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H, qbtn);
-            DeleteObject(qbtn);
-            draw_text(hdc, L"?", MAP_RULES_X, MAP_RULES_Y, MAP_RULES_W, MAP_RULES_H,
-                      g_fMid, RGB(255, 252, 240), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (g_hover_rules_btn) {
+            HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
+            HGDIOBJ oldPen = SelectObject(hdc, glow);
+            HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Ellipse(hdc, MAP_RULES_X - 4, MAP_RULES_Y - 4,
+                    MAP_RULES_X + MAP_RULES_W + 4, MAP_RULES_Y + MAP_RULES_H + 4);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(glow);
         }
+        if (g_hover_shop_entry) {
+            HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
+            HGDIOBJ oldPen = SelectObject(hdc, glow);
+            HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Ellipse(hdc, MAP_SHOP_X - 4, MAP_SHOP_Y - 4,
+                    MAP_SHOP_X + MAP_SHOP_W + 4, MAP_SHOP_Y + MAP_SHOP_H + 4);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(glow);
+        }
+        draw_berry_number(hdc, g_profile.berries, 718, 70);
     }
 
-    {
-        if (g_map_shop_bmp && g_sprite_dc) {
-            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_shop_bmp);
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H,
-                       g_sprite_dc, 0, 0, 93, 93, SRCCOPY);
-            SelectObject(g_sprite_dc, old);
-            if (g_hover_shop_entry) {
-                HPEN glow = CreatePen(PS_SOLID, 3, RGB(255, 205, 82));
-                HGDIOBJ oldPen = SelectObject(hdc, glow);
-                HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Ellipse(hdc, MAP_SHOP_X - 5, MAP_SHOP_Y - 5,
-                        MAP_SHOP_X + MAP_SHOP_W + 5, MAP_SHOP_Y + MAP_SHOP_H + 5);
-                SelectObject(hdc, oldBrush);
-                SelectObject(hdc, oldPen);
-                DeleteObject(glow);
-            }
-        } else {
-            HBRUSH shop_btn = CreateSolidBrush(g_hover_shop_entry
-                ? RGB(79, 151, 96) : RGB(58, 125, 79));
-            draw_round_rect(hdc, MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H, shop_btn);
-            DeleteObject(shop_btn);
-            draw_text(hdc, L"商 店", MAP_SHOP_X, MAP_SHOP_Y, MAP_SHOP_W, MAP_SHOP_H,
-                      g_fMid, RGB(255, 250, 230), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-    }
-
-    {
-        int bx = MAP_BERRY_X, by = MAP_BERRY_Y, bw = MAP_BERRY_W, bh = MAP_BERRY_H;
-        HBRUSH edge = CreateSolidBrush(RGB(99, 64, 46));
-        HBRUSH pill = CreateSolidBrush(RGB(255, 250, 234));
-        draw_round_rect(hdc, bx - 2, by - 2, bw + 4, bh + 4, edge);
-        draw_round_rect(hdc, bx, by, bw, bh, pill);
-        DeleteObject(edge);
-        DeleteObject(pill);
-        if (g_map_berry_bmp && g_sprite_dc) {
-            HGDIOBJ old = SelectObject(g_sprite_dc, g_map_berry_bmp);
-            SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, bx + 1, by, 48, 48, g_sprite_dc, 0, 0, 72, 72, SRCCOPY);
-            SelectObject(g_sprite_dc, old);
-            swprintf(buf, 240, L"%d", g_profile.berries);
-            draw_text(hdc, buf, bx + 48, by, bw - 52, bh, g_fBig, RGB(112, 68, 50),
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        } else {
-            swprintf(buf, 240, L"小红果  %d", g_profile.berries);
-            draw_text(hdc, buf, bx + 10, by, bw - 20, bh, g_fMid,
-                      RGB(125, 45, 25), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-    }
-
-    /* 底部小浮条：有关卡提示时优先显示提示，否则悬停显示关卡名和最佳星数。 */
+    /* 没有动态消息时保留生成图自带的底部提示；只有关卡返回等结果才临时盖一层。 */
     if (g_msg[0] != 0) {
-        int tx = 190, ty = WIN_H - 64;
-        int tw = WIN_W - 380, th = 34;
+        int tx = 252, ty = 633;
+        int tw = 448, th = 62;
         HBRUSH tip = CreateSolidBrush(RGB(255, 250, 232));
         draw_round_rect(hdc, tx, ty, tw, th, tip);
         draw_text(hdc, g_msg, tx + 8, ty, tw - 16, th, g_fMid, RGB(85, 72, 58),
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        DeleteObject(tip);
-    } else if (g_hover_level >= 0 && g_hover_level < g_level_node_count) {
-        int tx = 140, ty = WIN_H - 62;
-        int tw = 700, th = 32;
-        HBRUSH tip = CreateSolidBrush(RGB(255, 252, 239));
-        draw_round_rect(hdc, tx, ty, tw, th, tip);
-        int id = g_hover_level;
-        utf8_to_wide(g_level_nodes[id].name, name, 80);
-        if (g_profile.levels[id].unlocked)
-            swprintf(buf, 240, L"%ls   ★%d", name, g_profile.levels[id].best_stars);
-        else
-            swprintf(buf, 240, L"%ls   尚未解锁", name);
-        draw_text(hdc, buf, tx + 8, ty, tw - 16, th, g_fMid, RGB(78, 86, 48),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
@@ -1067,20 +1096,52 @@ static int hit_rules_back_button(int x, int y)
 
 static int hit_shop_back_button(int x, int y)
 {
+    if (g_shop_bg_bmp)
+        return x >= 818 && x < 978 && y >= 24 && y < 120;
     return x >= SHOP_BACK_X && x < SHOP_BACK_X + SHOP_BACK_W
         && y >= SHOP_BACK_Y && y < SHOP_BACK_Y + SHOP_BACK_H;
 }
 
 static int hit_shop_buy_button(int x, int y)
 {
+    if (g_shop_bg_bmp) {
+        static const int centers[SHOP_ITEM_KINDS] = { 255, 490, 705 };
+        for (int id = 0; id < SHOP_ITEM_KINDS; ++id)
+            if (x >= centers[id] - 105 && x < centers[id] + 105
+                && y >= 260 && y < 500)
+                return id;
+        return -1;
+    }
     for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
         int cx = SHOP_CARD_X0 + id * (SHOP_CARD_W + SHOP_CARD_GAP);
-        int bx = cx + 30, by = SHOP_CARD_Y + SHOP_CARD_H - 72;
-        if (x >= bx && x < bx + SHOP_CARD_W - 60
-            && y >= by && y < by + 48)
+        if (x >= cx && x < cx + SHOP_CARD_W
+            && y >= SHOP_CARD_Y && y < SHOP_CARD_Y + 350)
             return id;
     }
     return -1;
+}
+
+static int hit_shop_confirm_button(int x, int y, int which)
+{
+    int bx = (which == 1) ? SHOP_CONFIRM_CANCEL_X : SHOP_CONFIRM_OK_X;
+    return x >= bx && x < bx + SHOP_CONFIRM_BTN_W
+        && y >= SHOP_CONFIRM_BTN_Y && y < SHOP_CONFIRM_BTN_Y + SHOP_CONFIRM_BTN_H;
+}
+
+static int hit_shop_detail_back(int x, int y)
+{
+    return x >= 815 && x < 975 && y >= 48 && y < 128;
+}
+
+static int hit_shop_detail_buy(int x, int y)
+{
+    return x >= 690 && x < 930 && y >= 445 && y < 535;
+}
+
+/* 三张成功图的“确定”按钮都在底部中间，取三者并集并留一点描边余量。 */
+static int hit_shop_success_confirm(int x, int y)
+{
+    return x >= 345 && x < 645 && y >= 540 && y < 660;
 }
 
 static void draw_berry_icon(HDC hdc, int cx, int cy, int r)
@@ -1107,8 +1168,207 @@ static void draw_berry_icon(HDC hdc, int cx, int cy, int r)
     DeleteObject(red);
 }
 
+/* 商店里的木质货架：道具图标坐在层板上，下面有小托架。 */
+static void draw_shop_shelf(HDC hdc, int x, int y, int w)
+{
+    RECT r;
+    HBRUSH brush;
+
+    brush = CreateSolidBrush(RGB(245, 211, 151));
+    SetRect(&r, x, y, x + w, y + 5);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+
+    brush = CreateSolidBrush(RGB(217, 163, 91));
+    SetRect(&r, x, y + 5, x + w, y + 16);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+
+    brush = CreateSolidBrush(RGB(158, 105, 56));
+    SetRect(&r, x, y + 16, x + w, y + 21);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+
+    brush = CreateSolidBrush(RGB(190, 128, 68));
+    SetRect(&r, x + 18, y + 21, x + 34, y + 31);
+    FillRect(hdc, &r, brush);
+    SetRect(&r, x + w - 34, y + 21, x + w - 18, y + 31);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+}
+
+/* 点击货架上的道具后，弹出的购买确认框。 */
+static void draw_shop_confirm(HDC hdc)
+{
+    int id = g_shop_confirm;
+    wchar_t name[80], buf[200];
+    int x = SHOP_CONFIRM_X, y = SHOP_CONFIRM_Y;
+    int cx;
+    if (id < 0 || id >= SHOP_ITEM_KINDS) return;
+
+    HBRUSH shadow = CreateSolidBrush(RGB(183, 158, 120));
+    HBRUSH frame = CreateSolidBrush(RGB(100, 66, 43));
+    HBRUSH panel = CreateSolidBrush(RGB(255, 251, 239));
+    draw_round_rect(hdc, x + 7, y + 8, SHOP_CONFIRM_W, SHOP_CONFIRM_H, shadow);
+    draw_round_rect(hdc, x, y, SHOP_CONFIRM_W, SHOP_CONFIRM_H, frame);
+    draw_round_rect(hdc, x + 4, y + 4, SHOP_CONFIRM_W - 8, SHOP_CONFIRM_H - 8, panel);
+    DeleteObject(shadow);
+    DeleteObject(frame);
+    DeleteObject(panel);
+
+    draw_text(hdc, L"确认购买", x, y + 14, SHOP_CONFIRM_W, 54, g_fBig,
+              RGB(76, 53, 39), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    if (g_shop_icon_bmp[id] && g_sprite_dc) {
+        HGDIOBJ old = SelectObject(g_sprite_dc, g_shop_icon_bmp[id]);
+        SetStretchBltMode(hdc, HALFTONE);
+        StretchBlt(hdc, x + 48, y + 80, 118, 118,
+                   g_sprite_dc, 0, 0, 204, 204, SRCCOPY);
+        SelectObject(g_sprite_dc, old);
+    }
+
+    utf8_to_wide(SHOP_ITEMS[id].name, name, 80);
+    draw_text(hdc, name, x + 180, y + 80, 290, 48, g_fBig, RGB(71, 48, 115),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    swprintf(buf, 200, L"需要 %d 颗小红果", SHOP_ITEMS[id].price);
+    draw_text(hdc, buf, x + 182, y + 132, 290, 36, g_fMid, RGB(104, 82, 57),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    swprintf(buf, 200, L"现有 %d 颗，买完剩 %d 颗", g_profile.berries,
+             g_profile.berries - SHOP_ITEMS[id].price);
+    draw_text(hdc, buf, x + 182, y + 168, 300, 34, g_fSmall, RGB(133, 110, 78),
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    {
+        HBRUSH cancel = CreateSolidBrush(g_hover_confirm == 1
+            ? RGB(248, 228, 170) : RGB(236, 222, 190));
+        draw_round_rect(hdc, SHOP_CONFIRM_CANCEL_X, SHOP_CONFIRM_BTN_Y,
+                        SHOP_CONFIRM_BTN_W, SHOP_CONFIRM_BTN_H, cancel);
+        DeleteObject(cancel);
+        draw_text(hdc, L"取消", SHOP_CONFIRM_CANCEL_X, SHOP_CONFIRM_BTN_Y,
+                  SHOP_CONFIRM_BTN_W, SHOP_CONFIRM_BTN_H, g_fMid, RGB(104, 80, 52),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    {
+        HBRUSH ok = CreateSolidBrush(g_hover_confirm == 2
+            ? RGB(74, 162, 104) : RGB(55, 127, 83));
+        draw_round_rect(hdc, SHOP_CONFIRM_OK_X, SHOP_CONFIRM_BTN_Y,
+                        SHOP_CONFIRM_BTN_W, SHOP_CONFIRM_BTN_H, ok);
+        DeleteObject(ok);
+        draw_text(hdc, L"确定购买", SHOP_CONFIRM_OK_X, SHOP_CONFIRM_BTN_Y,
+                  SHOP_CONFIRM_BTN_W, SHOP_CONFIRM_BTN_H, g_fMid, RGB(255, 255, 245),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+/* 商品详情页：整张图沿用新商店插图，只填当前拥有数量、余额和购买反馈。 */
+static void paint_shop_detail(HDC hdc)
+{
+    int id = g_shop_confirm;
+    HGDIOBJ old;
+    if (id < 0 || id >= SHOP_ITEM_KINDS) return;
+    int cannot_buy = !shop_can_buy(&g_profile, id);
+    HBITMAP detail_art = cannot_buy && g_shop_detail_disabled_bmp[id]
+        ? g_shop_detail_disabled_bmp[id] : g_shop_detail_bmp[id];
+    if (!detail_art || !g_sprite_dc) {
+        draw_shop_confirm(hdc);
+        return;
+    }
+    old = SelectObject(g_sprite_dc, detail_art);
+    SetStretchBltMode(hdc, HALFTONE);
+    StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
+    SelectObject(g_sprite_dc, old);
+
+    /* 可购买用原图；余额不足时改用灰色“购买”和提示语的底图。
+       两套图的胶囊框/拥有量位置略有差异，分别按各自的原数字位置对齐。 */
+    static const int wallet_value_y[SHOP_ITEM_KINDS] = { 94, 86, 90 };
+    static const int wallet_value_y_disabled[SHOP_ITEM_KINDS] = { 96, 85, 90 };
+    static const int wallet_value_x_disabled[SHOP_ITEM_KINDS] = { 756, 762, 761 };
+    draw_berry_number(hdc, g_profile.berries,
+                      cannot_buy ? wallet_value_x_disabled[id] : 760,
+                      cannot_buy ? wallet_value_y_disabled[id] : wallet_value_y[id]);
+
+    /* 三张详情底图中“当前拥有：”的位置略有差异，数字从各自冒号后方左对齐落下。 */
+    {
+        static const int own_x[SHOP_ITEM_KINDS] = { 744, 734, 740 };
+        static const int own_cy[SHOP_ITEM_KINDS] = { 381, 382, 386 };
+        static const int own_x_disabled[SHOP_ITEM_KINDS] = { 741, 735, 739 };
+        static const int own_cy_disabled[SHOP_ITEM_KINDS] = { 386, 385, 388 };
+        draw_berry_digits_sized(hdc, g_profile.items[id],
+                                cannot_buy ? own_x_disabled[id] : own_x[id],
+                                (cannot_buy ? own_cy_disabled[id] : own_cy[id]) - 15,
+                                24, 30);
+    }
+
+    /* 默认保留详情图自带的提示条。余额不足等失败提示沿用原图的圆角底框、
+       警示图标和文字区；成功购买不在这里叠字，直接用整张成功页展示。 */
+    if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0
+        && !(cannot_buy && wcscmp(g_shop_msg, L"小红果不够哦，加油闯关吧！") == 0)) {
+        static const COLORREF notice_bg[SHOP_ITEM_KINDS] = {
+            RGB(253, 235, 198), RGB(254, 232, 198), RGB(253, 229, 195)
+        };
+        static const COLORREF notice_ink[SHOP_ITEM_KINDS] = {
+            RGB(171, 104, 60), RGB(187, 112, 70), RGB(190, 120, 76)
+        };
+        HBRUSH bar = CreateSolidBrush(notice_bg[id]);
+        draw_round_rect(hdc, 282, 580, 444, 48, bar);
+        DeleteObject(bar);
+        /* 文字框比清字底块宽，长句（“洗牌券 +1 · 剩 N 颗 · 已保存”）也能完整显示。 */
+        draw_text(hdc, g_shop_msg, 240, 580, 540, 48, g_fNotice, notice_ink[id],
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+}
+
+/* 购买成功页：整张使用提供的三张结果图，文字已在图里，不再改写或叠加。 */
+static void paint_shop_success(HDC hdc)
+{
+    int id = g_shop_success;
+    HGDIOBJ old;
+    if (id < 0 || id >= SHOP_ITEM_KINDS || !g_shop_success_bmp[id] || !g_sprite_dc) return;
+    old = SelectObject(g_sprite_dc, g_shop_success_bmp[id]);
+    SetStretchBltMode(hdc, HALFTONE);
+    StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
+    SelectObject(g_sprite_dc, old);
+}
+
+/* 新版商店：用生成的整页货架图做底，叠回游戏自己的道具图标和实时数据。 */
+static void paint_shop_ai(HDC hdc)
+{
+    if (g_shop_confirm >= 0) {
+        paint_shop_detail(hdc);
+        return;
+    }
+    wchar_t buf[40];
+    HGDIOBJ old = SelectObject(g_sprite_dc, g_shop_bg_bmp);
+    SetStretchBltMode(hdc, HALFTONE);
+    StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
+    SelectObject(g_sprite_dc, old);
+
+    /* 整张生成图原样使用，只在「小红果」后面的留白里写玩家余额。 */
+    /* 高清主界面底图已去掉固定的“23”，余额按新图原数字的位置实时绘制。 */
+    draw_berry_number(hdc, g_profile.berries, 763, 98);
+
+    /* 默认提示直接用生成图里的文字；只有购买/余额不足等动态结果才盖一条提示。 */
+    if (wcscmp(g_shop_msg, L"点击道具查看详情并购买吧！") != 0) {
+        HBRUSH bar = CreateSolidBrush(RGB(255, 249, 230));
+        draw_round_rect(hdc, 258, 640, 464, 56, bar);
+        DeleteObject(bar);
+        draw_text(hdc, g_shop_msg, 268, 640, 444, 56, g_fMid,
+                  RGB(100, 75, 20),
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+}
+
 static void paint_shop(HDC hdc)
 {
+    if (g_shop_success >= 0) {
+        paint_shop_success(hdc);
+        return;
+    }
+    if (g_shop_bg_bmp && g_sprite_dc) {
+        paint_shop_ai(hdc);
+        return;
+    }
     static const COLORREF card_bg[SHOP_ITEM_KINDS] = {
         RGB(235, 246, 252), RGB(255, 243, 222), RGB(244, 238, 252)
     };
@@ -1151,38 +1411,48 @@ static void paint_shop(HDC hdc)
         DeleteObject(line);
     }
 
-    /* 表驱动：商品名、价格、库存都从 SHOP_ITEMS[ id ] / profile.items[ id ] 取。 */
+    /* 整页是一座共同的木质货架：三件道具摆在同一条层板上。 */
+    {
+        HBRUSH shadow = CreateSolidBrush(RGB(201, 184, 149));
+        HBRUSH frame = CreateSolidBrush(RGB(108, 72, 45));
+        HBRUSH panel = CreateSolidBrush(RGB(255, 247, 228));
+        draw_round_rect(hdc, 46, 112, 900, 474, shadow);
+        draw_round_rect(hdc, 36, 102, 912, 474, frame);
+        draw_round_rect(hdc, 48, 114, 888, 450, panel);
+        DeleteObject(shadow);
+        DeleteObject(frame);
+        DeleteObject(panel);
+        HBRUSH rim = CreateSolidBrush(RGB(224, 197, 142));
+        RECT rr = { 68, 140, WIN_W - 68, 143 };
+        FillRect(hdc, &rr, rim);
+        DeleteObject(rim);
+    }
+
+    /* 货架上的三件道具：点击整件道具会弹确认框，不再直接购买。 */
     for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
         int x = SHOP_CARD_X0 + id * (SHOP_CARD_W + SHOP_CARD_GAP);
         int y = SHOP_CARD_Y;
-        int can_buy = shop_can_buy(&g_profile, id);
-        int hovered = (g_hover_buy == id && can_buy);
-        HBRUSH shadow = CreateSolidBrush(RGB(233, 224, 201));
-        HBRUSH border = CreateSolidBrush(accent[id]);
-        HBRUSH fill = CreateSolidBrush(card_bg[id]);
-        HGDIOBJ oldBrush, oldPen;
         int cx = x + SHOP_CARD_W / 2;
-        int cy = y + 80;
-        int bx = x + 30, by = y + SHOP_CARD_H - 72;
+        int cy = y + 78;
+        HGDIOBJ oldBrush, oldPen;
 
-        draw_round_rect(hdc, x + 4, y + 6, SHOP_CARD_W, SHOP_CARD_H, shadow);
-        draw_round_rect(hdc, x - 1, y - 1, SHOP_CARD_W + 2, SHOP_CARD_H + 2, border);
-        draw_round_rect(hdc, x, y, SHOP_CARD_W, SHOP_CARD_H, fill);
-        DeleteObject(shadow);
+        if (g_hover_buy == id && g_shop_confirm < 0) {
+            HBRUSH glow = CreateSolidBrush(RGB(255, 236, 178));
+            draw_round_rect(hdc, x + 18, y + 8, SHOP_CARD_W - 36, 142, glow);
+            DeleteObject(glow);
+        }
 
-        /* 大图标用商品名的第一个字，加新商品时不必另写一套图标代码。 */
         utf8_to_wide(SHOP_ITEMS[id].name, name, 80);
         glyph[0] = name[0];
         glyph[1] = 0;
         if (g_shop_icon_bmp[id] && g_sprite_dc) {
-            /* 提示券、锤子、洗牌券分别用独立插画图标；洗牌券是三张自绘牌面。 */
             oldBrush = SelectObject(g_sprite_dc, g_shop_icon_bmp[id]);
             SetStretchBltMode(hdc, HALFTONE);
-            StretchBlt(hdc, cx - 68, cy - 72, 136, 136,
+            StretchBlt(hdc, cx - 68, cy - 68, 136, 136,
                        g_sprite_dc, 0, 0, 204, 204, SRCCOPY);
             SelectObject(g_sprite_dc, oldBrush);
         } else {
-            oldBrush = SelectObject(hdc, border);
+            oldBrush = SelectObject(hdc, accent[id]);
             oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
             Ellipse(hdc, cx - 46, cy - 46, cx + 46, cy + 46);
             SelectObject(hdc, oldPen);
@@ -1190,30 +1460,22 @@ static void paint_shop(HDC hdc)
             draw_text(hdc, glyph, cx - 42, cy - 43, 84, 86, g_fBig, RGB(255, 255, 255),
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
+    }
 
-        draw_text(hdc, name, x + 12, y + 135, SHOP_CARD_W - 24, 44, g_fBig,
-                  RGB(47, 70, 54), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    draw_shop_shelf(hdc, 66, SHOP_CARD_Y + 150, WIN_W - 132);
+
+    for (int id = 0; id < SHOP_ITEM_KINDS; ++id) {
+        int x = SHOP_CARD_X0 + id * (SHOP_CARD_W + SHOP_CARD_GAP);
+        int y = SHOP_CARD_Y;
+        utf8_to_wide(SHOP_ITEMS[id].name, name, 80);
+        draw_text(hdc, name, x + 12, y + 171, SHOP_CARD_W - 24, 44, g_fBig,
+                  RGB(75, 58, 45), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         swprintf(buf, 240, L"%d 小红果", SHOP_ITEMS[id].price);
         draw_text(hdc, buf, x + 20, y + 222, SHOP_CARD_W - 40, 42, g_fBig,
                   accent[id], DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         swprintf(buf, 240, L"已有  ×%d", g_profile.items[id]);
         draw_text(hdc, buf, x + 20, y + 286, SHOP_CARD_W - 40, 34, g_fMid,
                   RGB(83, 80, 67), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-
-        {
-            HBRUSH btn = CreateSolidBrush(can_buy
-                ? (hovered ? RGB(75, 154, 99) : RGB(56, 128, 82))
-                : RGB(222, 222, 216));
-            draw_round_rect(hdc, bx, by, SHOP_CARD_W - 60, 48, btn);
-            DeleteObject(btn);
-            draw_text(hdc, can_buy ? L"购 买" : L"余额不足", bx, by,
-                      SHOP_CARD_W - 60, 48, g_fMid,
-                      can_buy ? RGB(255, 255, 255) : RGB(148, 147, 140),
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        DeleteObject(fill);
-        DeleteObject(border);
     }
 
     /* 底部提示条 */
@@ -1228,6 +1490,8 @@ static void paint_shop(HDC hdc)
 
     draw_text(hdc, L"v1.0", WIN_W - 90, WIN_H - 30, 50, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+
+    if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
 }
 
 /* ============================================================
@@ -1707,7 +1971,10 @@ static void on_map_click(int x, int y)
         g_hover_shop_entry = 0;
         g_hover_buy = -1;
         g_hover_back = 0;
-        set_shop_msg(L"点「购买」兑换，自动保存进度");
+        g_shop_confirm = -1;
+        g_shop_success = -1;
+        g_hover_confirm = 0;
+        set_shop_msg(L"点击道具查看详情并购买吧！");
         return;
     }
     int id = hit_map_node(x, y);
@@ -1726,7 +1993,10 @@ static void open_shop_from(screen_t from)
     g_hover_shop_entry = 0;
     g_hover_buy = -1;
     g_hover_back = 0;
-    set_shop_msg(L"点「购买」兑换，自动保存进度");
+    g_shop_confirm = -1;
+    g_shop_success = -1;
+    g_hover_confirm = 0;
+    set_shop_msg(L"点击道具查看详情并购买吧！");
 }
 
 static void close_shop(void)
@@ -1735,18 +2005,18 @@ static void close_shop(void)
     g_hover_buy = -1;
     g_hover_back = 0;
     g_hover_level = -1;
+    g_shop_confirm = -1;
+    g_shop_success = -1;
+    g_hover_confirm = 0;
 }
 
 static void buy_shop_item(int id)
 {
     profile_t before = g_profile;
-    wchar_t name[80], buf[200];
 
     if (id < 0 || id >= SHOP_ITEM_KINDS) return;
-    utf8_to_wide(SHOP_ITEMS[id].name, name, 80);
     if (!shop_can_buy(&g_profile, id) || !shop_buy(&g_profile, id)) {
-        swprintf(buf, 200, L"小红果不够，还差 %d 颗哦", SHOP_ITEMS[id].price - g_profile.berries);
-        set_shop_msg(buf);
+        set_shop_msg(L"小红果不够哦，加油闯关吧！");
         MessageBeep(MB_ICONHAND);
         return;
     }
@@ -1756,19 +2026,43 @@ static void buy_shop_item(int id)
         MessageBeep(MB_ICONHAND);
         return;
     }
-    swprintf(buf, 200, L"%ls +1 · 剩 %d 颗 · 已保存", name, g_profile.berries);
-    set_shop_msg(buf);
+    /* 购买结果由成功页完整展示；返回详情后仍显示底图原有提示，不再叠另一条购买提示。 */
+    set_shop_msg(L"点击道具查看详情并购买吧！");
+    g_shop_success = id;
     MessageBeep(MB_OK);
 }
 
 static void on_shop_click(int x, int y)
 {
+    if (g_shop_success >= 0) {
+        if (hit_shop_success_confirm(x, y)) {
+            g_shop_success = -1;
+            g_hover_confirm = 0;
+        }
+        return;
+    }
+    if (g_shop_confirm >= 0) {
+        if (hit_shop_detail_back(x, y)) {
+            g_shop_confirm = -1;
+            g_hover_confirm = 0;
+            set_shop_msg(L"点击道具查看详情并购买吧！");
+        } else if (hit_shop_detail_buy(x, y)
+                   && shop_can_buy(&g_profile, g_shop_confirm)) {
+            buy_shop_item(g_shop_confirm);
+        }
+        return;
+    }
     if (hit_shop_back_button(x, y)) {
         close_shop();
         return;
     }
     int id = hit_shop_buy_button(x, y);
-    if (id >= 0) buy_shop_item(id);
+    if (id >= 0) {
+        g_shop_confirm = id;
+        g_hover_confirm = 0;
+        g_hover_buy = -1;
+        set_shop_msg(L"点击道具查看详情并购买吧！");
+    }
 }
 
 static void on_rules_click(int x, int y)
@@ -1786,6 +2080,7 @@ static void on_mouse_move(int x, int y)
     int old_rules = g_hover_rules_btn;
     int old_back = g_hover_back;
     int old_buy = g_hover_buy;
+    int old_confirm = g_hover_confirm;
 
     g_hover_level = (g_screen == SCR_MAP) ? hit_map_node(x, y) : -1;
     g_hover_shop_entry = (g_screen == SCR_MAP) ? hit_map_shop_entry(x, y) : 0;
@@ -1796,13 +2091,27 @@ static void on_mouse_move(int x, int y)
         g_hover_back = hit_rules_back_button(x, y);
     else
         g_hover_back = 0;
-    g_hover_buy = (g_screen == SCR_SHOP) ? hit_shop_buy_button(x, y) : -1;
+    if (g_screen == SCR_SHOP && g_shop_success >= 0) {
+        g_hover_buy = -1;
+        g_hover_back = 0;
+        g_hover_confirm = 0;
+    } else if (g_screen == SCR_SHOP && g_shop_confirm >= 0) {
+        g_hover_buy = -1;
+        g_hover_back = 0;
+        g_hover_confirm = hit_shop_detail_back(x, y) ? 1
+            : (shop_can_buy(&g_profile, g_shop_confirm)
+               && hit_shop_detail_buy(x, y) ? 2 : 0);
+    } else {
+        g_hover_confirm = 0;
+        g_hover_buy = (g_screen == SCR_SHOP) ? hit_shop_buy_button(x, y) : -1;
+    }
     if (g_screen == SCR_MAP && g_hover_level != old_level && g_msg[0] != 0)
         g_msg[0] = 0;   /* 地图上的提示只是小浮条，鼠标一移动就收起来 */
 
     if (g_hover_level != old_level || g_hover_shop_entry != old_entry
         || g_hover_rules_btn != old_rules
-        || g_hover_back != old_back || g_hover_buy != old_buy)
+        || g_hover_back != old_back || g_hover_buy != old_buy
+        || g_hover_confirm != old_confirm)
         InvalidateRect(g_hwnd, NULL, FALSE);
 }
 
@@ -1858,6 +2167,10 @@ static void on_click(int x, int y)
 static void on_key(WPARAM key)
 {
     settle_if_finished();
+    if (g_shop_success >= 0) {
+        if (key == VK_RETURN || key == VK_SPACE || key == VK_ESCAPE) g_shop_success = -1;
+        return;
+    }
     if (key == VK_F1 && g_anim.kind == ANIM_NONE) {
         if (g_screen == SCR_RULES) {
             g_screen = g_rules_return;
@@ -1878,6 +2191,12 @@ static void on_key(WPARAM key)
             return;
         }
         if (g_screen == SCR_SHOP) {
+            if (g_shop_confirm >= 0) {
+                g_shop_confirm = -1;
+                g_hover_confirm = 0;
+                set_shop_msg(L"点击道具查看详情并购买吧！");
+                return;
+            }
             close_shop();
             return;
         }
@@ -1950,6 +2269,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_fSmall  = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fLetter = CreateFontW(-26, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fFx     = CreateFontW(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
+        g_fNotice = CreateFontW(-28, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fStar   = CreateFontW(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_fStarBig = CreateFontW(-56, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_brBg    = CreateSolidBrush(RGB(255, 250, 239));
@@ -1976,6 +2296,38 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                              0, 0, LR_LOADFROMFILE);
         g_map_berry_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\map_berry.bmp", IMAGE_BITMAP,
                                               0, 0, LR_LOADFROMFILE);
+        g_shop_bg_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\shop_bg.bmp", IMAGE_BITMAP,
+                                            0, 0, LR_LOADFROMFILE);
+        g_shop_label_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\shop_berry_label.bmp", IMAGE_BITMAP,
+                                              0, 0, LR_LOADFROMFILE);
+        {
+            static const wchar_t *detail_file[SHOP_ITEM_KINDS] = {
+                L"assets\\shop_detail_0.bmp", L"assets\\shop_detail_1.bmp",
+                L"assets\\shop_detail_2.bmp"
+            };
+            for (int i = 0; i < SHOP_ITEM_KINDS; ++i)
+                g_shop_detail_bmp[i] = (HBITMAP)LoadImageW(NULL, detail_file[i], IMAGE_BITMAP,
+                                                            0, 0, LR_LOADFROMFILE);
+            static const wchar_t *detail_disabled_file[SHOP_ITEM_KINDS] = {
+                L"assets\\shop_detail_disabled_0.bmp", L"assets\\shop_detail_disabled_1.bmp",
+                L"assets\\shop_detail_disabled_2.bmp"
+            };
+            for (int i = 0; i < SHOP_ITEM_KINDS; ++i)
+                g_shop_detail_disabled_bmp[i] = (HBITMAP)LoadImageW(
+                    NULL, detail_disabled_file[i], IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
+        }
+        {
+            static const wchar_t *success_file[SHOP_ITEM_KINDS] = {
+                L"assets\\shop_success_0.bmp", L"assets\\shop_success_1.bmp",
+                L"assets\\shop_success_2.bmp"
+            };
+            for (int i = 0; i < SHOP_ITEM_KINDS; ++i)
+                g_shop_success_bmp[i] = (HBITMAP)LoadImageW(NULL, success_file[i], IMAGE_BITMAP,
+                                                             0, 0, LR_LOADFROMFILE);
+        }
+        g_berry_digits_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\berry_digits.bmp", IMAGE_BITMAP,
+                                                 0, 0, LR_LOADFROMFILE);
+        g_berry_digits_large_bmp = load_berry_digits_large();
         g_sprite_dc = CreateCompatibleDC(NULL);
         {
             static const wchar_t *gem_file[GEM_KIND_NUM] = {
@@ -2086,6 +2438,36 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DeleteObject(g_map_berry_bmp);
             g_map_berry_bmp = NULL;
         }
+        if (g_shop_bg_bmp) {
+            DeleteObject(g_shop_bg_bmp);
+            g_shop_bg_bmp = NULL;
+        }
+        if (g_shop_label_bmp) {
+            DeleteObject(g_shop_label_bmp);
+            g_shop_label_bmp = NULL;
+        }
+        for (int i = 0; i < SHOP_ITEM_KINDS; ++i) {
+            if (g_shop_detail_bmp[i]) {
+                DeleteObject(g_shop_detail_bmp[i]);
+                g_shop_detail_bmp[i] = NULL;
+            }
+            if (g_shop_detail_disabled_bmp[i]) {
+                DeleteObject(g_shop_detail_disabled_bmp[i]);
+                g_shop_detail_disabled_bmp[i] = NULL;
+            }
+            if (g_shop_success_bmp[i]) {
+                DeleteObject(g_shop_success_bmp[i]);
+                g_shop_success_bmp[i] = NULL;
+            }
+        }
+        if (g_berry_digits_bmp) {
+            DeleteObject(g_berry_digits_bmp);
+            g_berry_digits_bmp = NULL;
+        }
+        if (g_berry_digits_large_bmp) {
+            DeleteObject(g_berry_digits_large_bmp);
+            g_berry_digits_large_bmp = NULL;
+        }
         if (g_sprite_dc) {
             DeleteDC(g_sprite_dc);
             g_sprite_dc = NULL;
@@ -2109,6 +2491,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_fStarBig) {
             DeleteObject(g_fStarBig);
             g_fStarBig = NULL;
+        }
+        if (g_fNotice) {
+            DeleteObject(g_fNotice);
+            g_fNotice = NULL;
         }
         PostQuitMessage(0);
         return 0;
