@@ -35,6 +35,162 @@ static void crafted_board(board_t *b)
     b->grid[1][1] = GEM_R;
 }
 
+static void test_item_apis(void)
+{
+    printf("== 20. 道具：锤子 controller_use_hammer ======\n");
+    {
+        board_t init; quiet_board(&init);
+        static game_t g; game_new_with_board(&g, 9, 7u, &init);
+        int moves0 = g.moves_left, score0 = g.score;
+        cell_t p = { 7, 0 };
+        gem_t orig = g.b.grid[p.r][p.c];
+
+        static turn_result_t tr;
+        int ok = controller_use_hammer(&g, p, &tr);
+        CHECK(ok == 1 && tr.valid == 1, "锤子敲 (7,0) 成功，返回 valid");
+        CHECK(tr.round_count >= 1 && tr.rounds[0].index == 1, "第 1 轮存在且 index=1");
+        CHECK(tr.rounds[0].cleared.count == 1 &&
+              tr.rounds[0].cleared.cells[0].r == p.r && tr.rounds[0].cleared.cells[0].c == p.c,
+              "第 1 轮只清掉被敲的那一格");
+        CHECK(tr.rounds[0].before.grid[p.r][p.c] == orig, "第 1 轮 before 保存了被敲的宝石");
+        CHECK(g.moves_left == moves0, "锤子不扣步数");
+        CHECK(g.score == score0 + tr.score_gained, "得分 = 原分 + score_gained");
+        {
+            int sum = 0;
+            for (int i = 0; i < tr.round_count; ++i)
+                sum += score_for_round(&tr.rounds[i], tr.rounds[i].index);
+            CHECK(sum == tr.score_gained, "score_gained = 各轮 score×轮次 之和");
+        }
+        {
+            int full = 1;
+            for (int r = 0; r < BOARD_ROWS; ++r)
+                for (int c = 0; c < BOARD_COLS; ++c)
+                    if (g.b.grid[r][c] == GEM_EMPTY) full = 0;
+            CHECK(full, "锤子结算后棋盘没有空格（已下落补位）");
+        }
+        CHECK(g.state == ST_WAIT || g.state == ST_OVER, "锤子后状态合法（WAIT 或 OVER）");
+
+        if (g.state == ST_WAIT) {
+            CHECK(controller_undo(&g) == 1, "锤子后可以撤销");
+            CHECK(same_board(&g.b, &init), "撤销恢复锤子前的棋盘");
+            CHECK(g.score == score0 && g.moves_left == moves0, "撤销也恢复分数与步数");
+        } else {
+            printf("  NOTE  锤子直接过关（状态 OVER），跳过撤销断言\n");
+        }
+
+        /* 非法输入：不动数据 */
+        static game_t g2; game_new_with_board(&g2, 9, 7u, &init);
+        static turn_result_t bad; memset(&bad, 0x5A, sizeof bad);
+        CHECK(controller_use_hammer(&g2, (cell_t){ -1, 0 }, &bad) == 0, "越界格子被拒绝");
+        CHECK(controller_use_hammer(0, p, &bad) == 0, "空指针被拒绝");
+
+        g2.b.grid[3][3] = GEM_ROW;             /* 特效格：锤子不支持 */
+        CHECK(controller_use_hammer(&g2, (cell_t){ 3, 3 }, &bad) == 0, "锤子拒绝敲特效宝石");
+        CHECK(g2.b.grid[3][3] == GEM_ROW && g2.moves_left == moves0, "被拒后棋盘/步数不动");
+
+        static game_t g3; game_new_with_board(&g3, 9, 7u, &init);
+        g3.state = ST_SCAN;
+        CHECK(controller_use_hammer(&g3, p, &bad) == 0, "非 WAIT 状态不能使用锤子");
+    }
+
+    printf("== 21. 道具：洗牌券 controller_use_shuffle ====\n");
+    {
+        int ok_count = 0, bad = 0;
+        for (unsigned seed = 1; seed <= 30; ++seed) {
+            static game_t g; game_new(&g, 9, seed * 7919u + 13u);
+            board_t before = g.b;
+            int moves0 = g.moves_left, score0 = g.score;
+            int ok = controller_use_shuffle(&g);
+            if (!ok) continue;
+            ok_count++;
+
+            match_result_t scan; match_scan(&g.b, &scan);
+            if (scan.cells.count != 0 || !board_has_move(&g.b) ||
+                g.moves_left != moves0 || g.score != score0 || g.state != ST_WAIT) bad++;
+
+            int cb[6] = {0}, ca[6] = {0};
+            for (int r = 0; r < BOARD_ROWS; ++r) for (int c = 0; c < BOARD_COLS; ++c) {
+                if ((int)before.grid[r][c] >= 1 && (int)before.grid[r][c] <= 5) cb[(int)before.grid[r][c]]++;
+                if ((int)g.b.grid[r][c] >= 1 && (int)g.b.grid[r][c] <= 5) ca[(int)g.b.grid[r][c]]++;
+            }
+            if (memcmp(cb, ca, sizeof cb) != 0) bad++;
+        }
+        CHECK(ok_count == 30, "30 个随机开局都能用洗牌券重排成功");
+        CHECK(bad == 0, "洗牌后：无三连、有可行步、不扣步、不改分、各色数量不变");
+        CHECK(controller_use_shuffle(0) == 0, "空指针安全");
+
+        static game_t gx; game_new(&gx, 0, 3u); gx.state = ST_OVER;
+        CHECK(controller_use_shuffle(&gx) == 0, "非 WAIT 状态不能用洗牌券");
+
+        /* 有特效时：特效位置/种类/底色不能被洗乱 */
+        {
+            board_t ini; quiet_board(&ini);
+            ini.grid[0][0] = GEM_R; ini.grid[0][1] = GEM_R;
+            ini.grid[0][2] = GEM_G; ini.grid[0][3] = GEM_R;
+            ini.grid[1][2] = GEM_R;
+            int found = 0;
+            for (unsigned seed = 41u; seed < 300u && !found; ++seed) {
+                static game_t gg; game_new_with_board(&gg, 9, seed, &ini);
+                static turn_result_t tt;
+                if (controller_attempt_swap(&gg, (cell_t){0,2}, (cell_t){1,2}, &tt) == 1 &&
+                    tt.status == STATUS_PLAYING) {
+                    for (int r = 0; r < 8 && !found; ++r) for (int c = 0; c < 8 && !found; ++c) {
+                        if ((int)gg.b.grid[r][c] >= (int)GEM_CROSS) {
+                            fx_kind_t k0 = (fx_kind_t)match_fx_kind((cell_t){r,c});
+                            gem_t col0 = match_fx_color((cell_t){r,c});
+                            int ok2 = controller_use_shuffle(&gg);
+                            CHECK(ok2 == 1, "有特效的棋盘也能洗牌");
+                            CHECK((int)gg.b.grid[r][c] >= (int)GEM_CROSS &&
+                                  (fx_kind_t)match_fx_kind((cell_t){r,c}) == k0 &&
+                                  match_fx_color((cell_t){r,c}) == col0,
+                                  "洗牌不动特效：位置/种类/底色不变");
+                            found = 1;
+                        }
+                    }
+                }
+            }
+            CHECK(found, "找到带特效的棋盘用于洗牌测试");
+        }
+    }
+
+}
+
+static void test_use_limits(void)
+{
+    board_t init; crafted_board(&init);
+    static game_t g;
+    game_new_with_board(&g, 9, 5u, &init);
+    CHECK(g.hint_left == 3 && g.undo_left == 3, "新开一局：提示、撤销各 3 次");
+    {
+        cell_t ha, hb;
+        CHECK(controller_use_hint(&g, &ha, &hb) == 1 && g.hint_left == 2, "第 1 次提示成功，剩 2 次");
+        CHECK(controller_use_hint(&g, &ha, &hb) == 1 && g.hint_left == 1, "第 2 次提示成功，剩 1 次");
+        CHECK(controller_use_hint(&g, &ha, &hb) == 1 && g.hint_left == 0, "第 3 次提示成功，剩 0 次");
+        CHECK(controller_use_hint(&g, &ha, &hb) == 0, "第 4 次提示被拒（每局上限 3 次）");
+        CHECK(controller_use_hint(0, &ha, &hb) == 0, "空指针安全");
+    }
+
+    game_new_with_board(&g, 9, 5u, &init);
+    CHECK(g.hint_left == 3 && g.undo_left == 3, "重开一局后次数重置为 3");
+    for (int i = 0; i < 3; ++i) {
+        static turn_result_t tr;
+        int ok = controller_attempt_swap(&g, (cell_t){0,1}, (cell_t){1,1}, &tr);
+        CHECK(ok == 1, "做一次有效交换（用于撤销）");
+        CHECK(controller_can_undo(&g) == 1, "还有撤销次数：can_undo=1");
+        CHECK(controller_undo(&g) == 1 && g.undo_left == 2 - i, "撤销成功并扣 1 次");
+    }
+    CHECK(g.undo_left == 0, "3 次撤销用完");
+    {
+        static turn_result_t tr;
+        int ok = controller_attempt_swap(&g, (cell_t){0,1}, (cell_t){1,1}, &tr);
+        CHECK(ok == 1 && g.undo.sp > 0, "再交换一次：栈里有快照");
+        CHECK(controller_can_undo(&g) == 0, "次数用完：即使栈非空 can_undo=0");
+        CHECK(controller_undo(&g) == 0, "第 4 次撤销被拒（每局上限 3 次）");
+    }
+    game_new_with_board(&g, 9, 5u, &init);
+    CHECK(g.undo_left == 3 && g.hint_left == 3, "新开一局：次数再次重置为 3");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);   /* 断言中断时不丢输出 */
@@ -525,6 +681,10 @@ int main(void)
         CHECK(g2.b.grid[0][2] == GEM_G, "撤销后 (0,2) 回到普通宝石");
         CHECK(match_fx_kind((cell_t){ 0, 2 }) == FX_NONE, "撤销后没有幽灵横特效");
     }
+
+    test_item_apis();
+
+    test_use_limits();
 
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
