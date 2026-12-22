@@ -101,6 +101,8 @@ void game_new_with_board(game_t *g, int level, unsigned seed, const board_t *ini
     g->target_count = cfg->count;
     g->seed         = seed;
     g->state        = ST_WAIT;
+    g->hint_left    = HINT_USE_LIMIT;   /* 每局 3 次提示 */
+    g->undo_left    = UNDO_USE_LIMIT;   /* 每局 3 次撤销 */
 
     undo_init(&g->undo);
     log_clear(&g->log);
@@ -475,7 +477,9 @@ int controller_use_shuffle(game_t *g)
 int controller_undo(game_t *g)
 {
     if (g->state != ST_WAIT) return 0;
+    if (g->undo_left <= 0) return 0;       /* 每局最多撤销 3 次：次数用完就不能再撤 */
     if (!undo_pop(&g->undo, g)) return 0;
+    g->undo_left--;                        /* 成功撤销才扣次数 */
     match_sync(&g->b);                /* 撤销后棋盘回到快照，旁路表同步对齐 */
     log_append(&g->log, EV_UNDO, "撤销一步", 0);
     return 1;
@@ -483,7 +487,18 @@ int controller_undo(game_t *g)
 
 int controller_can_undo(const game_t *g)
 {
-    return g->state == ST_WAIT && g->undo.sp > 0;
+    return g->state == ST_WAIT && g->undo.sp > 0 && g->undo_left > 0;
+}
+
+/* 用一次提示：有次数 且 真找到可交换 → 扣 1 次并返回 1。
+   没找到可行交换不扣次数；controller_hint 本身仍是“纯查询”（不扣次数）。 */
+int controller_use_hint(game_t *g, cell_t *a, cell_t *b)
+{
+    if (g == 0 || a == 0 || b == 0) return 0;
+    if (g->hint_left <= 0) return 0;
+    if (!controller_hint(g, a, b)) return 0;
+    g->hint_left--;
+    return 1;
 }
 
 /* ============================================================
@@ -595,6 +610,8 @@ int controller_load(game_t *g, const char *path)
     fclose(f);
 
     tmp.state = ST_WAIT;
+    tmp.hint_left = HINT_USE_LIMIT;
+    tmp.undo_left = UNDO_USE_LIMIT;
     undo_init(&tmp.undo);
     log_clear(&tmp.log);
     match_reset();

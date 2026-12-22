@@ -9,6 +9,8 @@
 #define UNDO_DEPTH 10
 #define LOG_CAP    256
 #define CASCADE_MAX_MULT 5
+#define HINT_USE_LIMIT 3   /* 每局最多提示 3 次 */
+#define UNDO_USE_LIMIT 3   /* 每局最多撤销 3 次 */
 
 /* ---------- 事件日志：顺序表，按时间追加 ---------- */
 typedef enum {
@@ -66,6 +68,8 @@ typedef enum { GOAL_SCORE = 0, GOAL_COLLECT } goal_kind_t;
 typedef struct {
     board_t b;                       /* 唯一棋盘状态源（A 负责结构，C 负责持有） */
     int score, moves_left, level;
+    int hint_left;                   /* 本局还剩几次提示（初始 HINT_USE_LIMIT） */
+    int undo_left;                   /* 本局还剩几次撤销（初始 UNDO_USE_LIMIT） */
     goal_kind_t goal;
     int  target_score;
     gem_t target_gem;
@@ -89,6 +93,7 @@ int  controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out);
 int  controller_undo(game_t *g);
 int  controller_can_undo(const game_t *g);
 int  controller_hint(const game_t *g, cell_t *a, cell_t *b);
+int  controller_use_hint(game_t *g, cell_t *a, cell_t *b);   /* 用一次提示：成功才扣 hint_left（初始3） */
 void controller_progress(const game_t *g, int *cur, int *need);
 void controller_result(const game_t *g, level_result_t *out);
 

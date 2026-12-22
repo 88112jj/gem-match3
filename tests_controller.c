@@ -155,6 +155,42 @@ static void test_item_apis(void)
 
 }
 
+static void test_use_limits(void)
+{
+    board_t init; crafted_board(&init);
+    static game_t g;
+    game_new_with_board(&g, 9, 5u, &init);
+    CHECK(g.hint_left == 3 && g.undo_left == 3, "新开一局：提示、撤销各 3 次");
+    {
+        cell_t ha, hb;
+        CHECK(controller_use_hint(&g, &ha, &hb) == 1 && g.hint_left == 2, "第 1 次提示成功，剩 2 次");
+        CHECK(controller_use_hint(&g, &ha, &hb) == 1 && g.hint_left == 1, "第 2 次提示成功，剩 1 次");
+        CHECK(controller_use_hint(&g, &ha, &hb) == 1 && g.hint_left == 0, "第 3 次提示成功，剩 0 次");
+        CHECK(controller_use_hint(&g, &ha, &hb) == 0, "第 4 次提示被拒（每局上限 3 次）");
+        CHECK(controller_use_hint(0, &ha, &hb) == 0, "空指针安全");
+    }
+
+    game_new_with_board(&g, 9, 5u, &init);
+    CHECK(g.hint_left == 3 && g.undo_left == 3, "重开一局后次数重置为 3");
+    for (int i = 0; i < 3; ++i) {
+        static turn_result_t tr;
+        int ok = controller_attempt_swap(&g, (cell_t){0,1}, (cell_t){1,1}, &tr);
+        CHECK(ok == 1, "做一次有效交换（用于撤销）");
+        CHECK(controller_can_undo(&g) == 1, "还有撤销次数：can_undo=1");
+        CHECK(controller_undo(&g) == 1 && g.undo_left == 2 - i, "撤销成功并扣 1 次");
+    }
+    CHECK(g.undo_left == 0, "3 次撤销用完");
+    {
+        static turn_result_t tr;
+        int ok = controller_attempt_swap(&g, (cell_t){0,1}, (cell_t){1,1}, &tr);
+        CHECK(ok == 1 && g.undo.sp > 0, "再交换一次：栈里有快照");
+        CHECK(controller_can_undo(&g) == 0, "次数用完：即使栈非空 can_undo=0");
+        CHECK(controller_undo(&g) == 0, "第 4 次撤销被拒（每局上限 3 次）");
+    }
+    game_new_with_board(&g, 9, 5u, &init);
+    CHECK(g.undo_left == 3 && g.hint_left == 3, "新开一局：次数再次重置为 3");
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);   /* 断言中断时不丢输出 */
@@ -647,6 +683,8 @@ int main(void)
     }
 
     test_item_apis();
+
+    test_use_limits();
 
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
