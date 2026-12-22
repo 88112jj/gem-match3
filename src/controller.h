@@ -91,6 +91,10 @@ int  controller_can_undo(const game_t *g);
 int  controller_hint(const game_t *g, cell_t *a, cell_t *b);
 void controller_progress(const game_t *g, int *cur, int *need);
 void controller_result(const game_t *g, level_result_t *out);
+
+/* ---- 道具效果（界面在成功后调用 shop_use_item 扣库存 + profile_save） ---- */
+int  controller_use_hammer(game_t *g, cell_t p, turn_result_t *out);  /* 锤子：清一格（普通宝石），不扣步数 */
+int  controller_use_shuffle(game_t *g);                              /* 洗牌券：强制重排（普通宝石），不扣步数 */
 int  controller_save(const game_t *g, const char *path);
 int  controller_load(game_t *g, const char *path);
 

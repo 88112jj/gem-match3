@@ -304,6 +304,172 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
 }
 
 /* ============================================================
+   道具效果 ① 锤子：清掉一格普通宝石（不扣步数）
+   ------------------------------------------------------------
+   流程和一次正常交换一样：造第 1 轮 round_t → 下落/补位 → 级联 →
+   逐轮计分 → 判胜负。区别只是第 1 轮是“单格清除”。
+   只允许敲普通宝石 GEM_R..GEM_B；特效宝石涉及爆破规则，先不支持。
+   ============================================================ */
+int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
+{
+    if (g == 0 || out == 0) return 0;
+    memset(out, 0, sizeof *out);
+    out->status = STATUS_PLAYING;
+
+    if (g->state != ST_WAIT) { set_msg(out, "动画播放中，请稍候"); return 0; }
+    if (!board_in_bounds(p.r, p.c)) { set_msg(out, "坐标越界"); return 0; }
+
+    gem_t target = g->b.grid[p.r][p.c];
+    if (target < GEM_R || target > GEM_B) {
+        set_msg(out, "锤子只能敲普通宝石");
+        return 0;
+    }
+
+    undo_push(&g->undo, g);
+    go(g, ST_SWAP);
+    go(g, ST_VALIDATE);
+    go(g, ST_SCAN);
+    go(g, ST_CLEAR);
+
+    round_t *rd = &out->rounds[0];
+    fall_t falls[MAX_CELLS];
+    memset(rd, 0, sizeof *rd);
+    rd->index = 1;
+    rd->before = g->b;
+    rd->cleared.bits = 1ULL << (p.r * BOARD_COLS + p.c);
+    rd->cleared.cells[0] = p;
+    rd->cleared.count = 1;
+    g->b.grid[p.r][p.c] = GEM_EMPTY;
+    rd->score = 10;
+
+    int nfall = board_gravity(&g->b, falls, MAX_CELLS);
+    if (nfall > 0 && nfall <= MAX_CELLS) {
+        memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
+        rd->fall_count = nfall;
+    }
+
+    rd->refilled = 0;
+    for (int rr = 0; rr < BOARD_ROWS; ++rr) {
+        for (int cc = 0; cc < BOARD_COLS; ++cc) {
+            if (g->b.grid[rr][cc] == GEM_EMPTY)
+                rd->refilled |= 1ULL << (rr * BOARD_COLS + cc);
+        }
+    }
+    board_refill(&g->b, &g->seed);
+    rd->after = g->b;
+
+    int n = 1;
+    if (n < MAX_CASCADE) {
+        n += match_resolve(&g->b, &g->seed, out->rounds + n, MAX_CASCADE - n);
+    }
+    for (int i = 0; i < n; ++i) out->rounds[i].index = i + 1;
+
+    out->valid = 1;
+    out->round_count = n;
+    out->max_cascade = n;
+    log_append(&g->log, EV_SYSTEM, "使用锤子（不扣步数）", 0);
+
+    /* 计分 + 收集统计：和 attempt_swap 的同一套 */
+    int gained = 0;
+    for (int i = 0; i < n; ++i) {
+        round_t *r = &out->rounds[i];
+        int add = score_for_round(r, r->index);
+        gained += add;
+
+        if (g->goal == GOAL_COLLECT) {
+            for (int k = 0; k < r->cleared.count; ++k) {
+                cell_t q = r->cleared.cells[k];
+                if (r->before.grid[q.r][q.c] == g->target_gem) g->collected++;
+            }
+        }
+
+        char buf[72];
+        snprintf(buf, sizeof buf, "锤子：第 %d 轮消除 %d 格，+%d 分",
+                 r->index, r->cleared.count, add);
+        log_append(&g->log, EV_CLEAR, buf, add);
+    }
+    g->score += gained;
+    out->score_gained = gained;
+
+    go(g, ST_FALL);
+    go(g, ST_RESCAN);
+    go(g, ST_SETTLE);
+
+    int cur = 0, need = 0;
+    controller_progress(g, &cur, &need);
+    int win  = (need > 0 && cur >= need);
+    int lose = (!win && g->moves_left <= 0);
+
+    if (win) {
+        out->status = STATUS_WIN;
+        go(g, ST_OVER);
+        set_msg(out, "过关！");
+        log_append(&g->log, EV_LEVEL, "过关", 0);
+    } else if (lose) {
+        out->status = STATUS_LOSE;
+        go(g, ST_OVER);
+        set_msg(out, "步数用尽，本局失败");
+        log_append(&g->log, EV_LEVEL, "步数用尽，本局失败", 0);
+    } else {
+        go(g, ST_WAIT);
+        set_msg(out, n > 1 ? "连锁！" : "锤子消除了 1 颗宝石");
+        if (!board_has_move(&g->b)) {
+            board_shuffle(&g->b, &g->seed);
+            set_msg(out, "无可行步，已自动重排棋盘");
+            log_append(&g->log, EV_SYSTEM, "无可行步，已自动重排棋盘", 0);
+        }
+    }
+    return 1;
+}
+
+/* ============================================================
+   道具效果 ② 洗牌券：把普通宝石重排成“无三连、有可行步”的盘面
+   ------------------------------------------------------------
+   注意不能用 A 的 board_shuffle()：它开头 if (board_has_move(b)) return;
+   是给死局自动重排用的。这里自己随机交换：
+     · 只换普通宝石；特效宝石的位置不动（s_fx 旁路表按坐标存，不能乱）
+     · 每次随机交换后 match_scan：出现三连就换回
+     · 直到 scan 为空且 board_has_move 为真 → 成功
+   用 g->seed 做随机序列；成功后的种子保留，失败则恢复原种子。
+   ============================================================ */
+static unsigned item_shuffle_next(unsigned *s)
+{
+    *s = *s * 1103515245u + 12345u;
+    return (*s >> 16) & 0x7FFFu;
+}
+
+int controller_use_shuffle(game_t *g)
+{
+    if (g == 0 || g->state != ST_WAIT) return 0;
+
+    unsigned saved_seed = g->seed;
+    const unsigned cells = (unsigned)(BOARD_ROWS * BOARD_COLS);
+    for (int tries = 0; tries < 512; ++tries) {
+        unsigned ra = item_shuffle_next(&g->seed);
+        unsigned rb = item_shuffle_next(&g->seed);
+        int a = (int)(ra % cells);
+        int b = (int)(rb % cells);
+        if (a == b) continue;
+
+        cell_t p = { a / BOARD_COLS, a % BOARD_COLS };
+        cell_t q = { b / BOARD_COLS, b % BOARD_COLS };
+        if ((int)g->b.grid[p.r][p.c] >= (int)GEM_CROSS) continue;
+        if ((int)g->b.grid[q.r][q.c] >= (int)GEM_CROSS) continue;
+
+        board_swap(&g->b, p, q);
+        match_result_t scan;
+        match_scan(&g->b, &scan);
+        if (scan.cells.count == 0 && board_has_move(&g->b)) {
+            log_append(&g->log, EV_SYSTEM, "使用洗牌券：重排棋盘（不扣步数）", 0);
+            return 1;
+        }
+        board_swap(&g->b, p, q);      /* 制造出三连了，换回再试 */
+    }
+    g->seed = saved_seed;             /* 没洗成：种子也回原样 */
+    return 0;
+}
+
+/* ============================================================
    撤销：只能在等待输入时做，栈空则失败
    ============================================================ */
 int controller_undo(game_t *g)
