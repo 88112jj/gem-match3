@@ -10,7 +10,7 @@
 #pragma comment(lib, "msimg32.lib")
 
 /* ============================================================
-   ui_win32.c —— D 模块 v1.4
+   ui_win32.c —— D 模块 v1.5
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    关卡图：读 levelmap 节点/解锁 + profile 最佳星数
    商店：读 shop 的静态商品表，购买成功写 profile 存档
@@ -147,6 +147,8 @@ static int g_hover_confirm = 0;   /* 0 无，1 取消，2 确认购买 */
 static int g_shop_success = -1;   /* 购买成功页对应的道具 id；-1 表示未显示 */
 static int g_settings_open = 0;   /* 对局主界面右上角齿轮打开的设置浮层 */
 static int g_hover_play_btn = 0;  /* 0 无，1 撤销，2 提示，3 商店，4 设置 */
+static int g_hover_item = -1;      /* 对局库存道具的悬停项：0 提示券，1 锤子，2 洗牌券 */
+static int g_item_mode = 0;        /* 0 普通操作；1 锤子已选中，等待点一颗普通宝石 */
 static int g_hover_settings_item = -1;
 static int g_hover_result_next = 0; /* 结算弹窗“下一关”按钮悬停 */
 static int g_hover_result_retry = 0; /* 结算弹窗“再玩一次”按钮悬停 */
@@ -1186,12 +1188,12 @@ static void paint_map(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.4", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+    draw_text(hdc, L"v1.5", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
               RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
 /* ============================================================
-   商店页（v1.4）
+   商店页（v1.5）
    商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
    界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
    ============================================================ */
@@ -1272,6 +1274,41 @@ static int hit_play_undo_button(int x, int y)
 static int hit_play_hint_button(int x, int y)
 {
     return x >= 770 && x < 945 && y >= 575 && y < 690;
+}
+
+/* 右侧三张库存道具卡片的可点击区域。 */
+static void play_item_rect(int id, int *x, int *y, int *w, int *h)
+{
+    /* 锤子/洗牌券的区域一直覆盖到各自右上角的库存角标，点数字也能使用。 */
+    static const int bx[SHOP_ITEM_KINDS] = { 610, 725, 838 };
+    static const int bw[SHOP_ITEM_KINDS] = { 115, 113, 116 };
+    if (id < 0 || id >= SHOP_ITEM_KINDS) return;
+    *x = bx[id];
+    *y = 425;
+    *w = bw[id];
+    *h = 132;
+}
+
+/* 描边比点击区略宽松，完整包住图标和角标；相邻两张卡各自的描边可以轻微重叠。 */
+static void play_item_draw_rect(int id, int *x, int *y, int *w, int *h)
+{
+    static const int bx[SHOP_ITEM_KINDS] = { 610, 725, 830 };
+    static const int bw[SHOP_ITEM_KINDS] = { 117, 116, 125 };
+    if (id < 0 || id >= SHOP_ITEM_KINDS) return;
+    *x = bx[id];
+    *y = 425;
+    *w = bw[id];
+    *h = 132;
+}
+
+static int hit_play_item(int x, int y)
+{
+    for (int i = 0; i < SHOP_ITEM_KINDS; ++i) {
+        int bx, by, bw, bh;
+        play_item_rect(i, &bx, &by, &bw, &bh);
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) return i;
+    }
+    return -1;
 }
 
 static int hit_play_shop_button(int x, int y)
@@ -1409,6 +1446,7 @@ static void play_open_settings(void)
 {
     if (g_screen != SCR_PLAY || g.state != ST_WAIT || g_anim.kind != ANIM_NONE)
         return;
+    g_item_mode = 0;
     g_settings_open = 1;
     g_hover_play_btn = 0;
     g_hover_settings_item = -1;
@@ -1765,7 +1803,7 @@ static void paint_shop(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    draw_text(hdc, L"v1.4", WIN_W - 90, WIN_H - 30, 50, 20,
+    draw_text(hdc, L"v1.5", WIN_W - 90, WIN_H - 30, 50, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
@@ -1860,7 +1898,7 @@ static void paint_rules(HDC hdc)
                   84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    draw_text(hdc, L"v1.4", WIN_W - 100, WIN_H - 30, 60, 20,
+    draw_text(hdc, L"v1.5", WIN_W - 100, WIN_H - 30, 60, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -1949,8 +1987,8 @@ static void paint_play_redesign(HDC hdc)
         }
     }
 
-    /* 本局限次：和局内状态同源，使用后下次重绘立即更新。 */
-    swprintf(buf, 64, L"提示 %d/%d 次", g.hint_left, HINT_USE_LIMIT);
+    /* 本局限次：和局内状态同源，使用后下次重绘立即更新；与可用提示券的额外次数区分。 */
+    swprintf(buf, 64, L"免费提示 %d/%d 次", g.hint_left, HINT_USE_LIMIT);
     draw_text(hdc, buf, 600, 382, 146, 30, g_fSmall, RGB(126, 86, 52),
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     swprintf(buf, 64, L"撤销 %d/%d 次", g.undo_left, UNDO_USE_LIMIT);
@@ -1975,6 +2013,22 @@ static void paint_play_redesign(HDC hdc)
             draw_text(hdc, buf, badge_cx[i] - 30, 433, 60, 40, g_fBadge,
                       RGB(255, 248, 238), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
+    }
+
+    /* 库存道具悬停描边；锤子进入选目标状态后保持橙色描边，提示当前正在用哪件道具。 */
+    for (int i = 0; i < SHOP_ITEM_KINDS; ++i) {
+        int armed = g_item_mode == 1 && i == 1;
+        if (g_hover_item != i && !armed) continue;
+        int bx, by, bw, bh;
+        play_item_draw_rect(i, &bx, &by, &bw, &bh);
+        HPEN pen = CreatePen(PS_SOLID, armed ? 4 : 3,
+                             armed ? RGB(243, 145, 38) : RGB(255, 222, 143));
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        RoundRect(hdc, bx, by, bx + bw, by + bh, 22, 22);
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
     }
 
     draw_current_board(hdc);
@@ -2170,7 +2224,7 @@ static void paint(HDC hdc)
         }
     }
 
-    draw_text(hdc, L"v1.4", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v1.5", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
     }
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
@@ -2330,6 +2384,21 @@ static void anim_begin(cell_t a, cell_t b, const board_t *before, const turn_res
     g_anim.start = GetTickCount();
 }
 
+/* 锤子没有交换阶段：直接从第一轮的 CLEAR 开始播放大招。 */
+static void anim_begin_clear(const turn_result_t *tr)
+{
+    anim_stop();
+    if (!tr->valid || tr->round_count <= 0) {
+        g_view = g.b;
+        return;
+    }
+    g_anim.tr = *tr;
+    g_anim.round = 0;
+    g_view = tr->rounds[0].before;
+    g_anim.kind = ANIM_CLEAR;
+    g_anim.start = GetTickCount();
+}
+
 static void anim_next_phase(void)
 {
     if (g_anim.kind == ANIM_NONE) return;
@@ -2412,6 +2481,7 @@ static int load_run(void)
     anim_stop();
     g_sel_r = g_sel_c = -1;
     g_hint_a.r = g_hint_b.r = -1;
+    g_item_mode = 0;
     g_hover_level = -1;
     g_hover_shop_entry = 0;
     g_hover_back = 0;
@@ -2481,12 +2551,115 @@ static void begin_level(int level)
     anim_stop();
     g_sel_r = g_sel_c = -1;
     g_hint_a.r = g_hint_b.r = -1;
+    g_item_mode = 0;
     g_hover_level = -1;
     play_close_settings();
     g_screen = SCR_PLAY;
     reset_result_state();
     set_msg(L"点两颗相邻宝石交换");
     if (!save_run()) set_msg(L"自动存档失败，请检查文件夹");
+}
+
+/* 锤子：先记下使用前快照；只有控制器成功后才扣库存并保存档案。
+   若库存落盘失败，把对局和档案一起回滚，保证“没扣成”就不是真的用了。 */
+static void use_hammer_item_at(cell_t target)
+{
+    game_t old_game;
+    profile_t old_profile;
+    turn_result_t tr;
+    wchar_t buf[160];
+
+    if (g.state != ST_WAIT || g_anim.kind != ANIM_NONE) {
+        set_msg(L"动画播放中，请稍候");
+        return;
+    }
+    if (g_profile.items[1] <= 0) {
+        g_item_mode = 0;
+        set_msg(L"锤子库存不足，请到商店购买");
+        return;
+    }
+
+    old_game = g;
+    old_profile = g_profile;
+    if (!controller_use_hammer(&g, target, &tr)) {
+        set_msg_utf8(tr.message);
+        MessageBeep(MB_ICONHAND);
+        return;
+    }
+    if (!shop_use_item(&g_profile, 1)
+        || !profile_save(&g_profile, PROFILE_SAVE_PATH)) {
+        g = old_game;
+        g_profile = old_profile;
+        match_sync(&g.b);
+        g_view = g.b;
+        g_item_mode = 0;
+        set_msg(L"库存保存失败，锤子未使用");
+        MessageBeep(MB_ICONHAND);
+        return;
+    }
+
+    g_item_mode = 0;
+    g_sel_r = g_sel_c = -1;
+    g_hint_a.r = g_hint_b.r = -1;
+    g_hover_item = -1;
+    if (tr.status == STATUS_WIN)          set_msg(L"锤子过关！按 R 可以再玩一局");
+    else if (tr.status == STATUS_LOSE)    set_msg(L"步数用完啦，按 R 再来");
+    else if (tr.round_count > 1) {
+        swprintf(buf, 160, L"连锁 ×%d！锤子本次 +%d 分", tr.round_count, tr.score_gained);
+        set_msg(buf);
+    } else {
+        swprintf(buf, 160, L"锤子消除了 1 颗宝石，+%d 分", tr.score_gained);
+        set_msg(buf);
+    }
+    if (tr.status == STATUS_WIN) MessageBeep(MB_ICONASTERISK);
+    else if (tr.status == STATUS_LOSE) MessageBeep(MB_ICONHAND);
+    else MessageBeep(MB_OK);
+    anim_begin_clear(&tr);
+}
+
+/* 洗牌券：成功重排后才扣库存；档案写失败时回滚棋盘。 */
+static void use_shuffle_item(void)
+{
+    game_t old_game;
+    profile_t old_profile;
+
+    if (g.state != ST_WAIT || g_anim.kind != ANIM_NONE) {
+        set_msg(L"动画播放中，请稍候");
+        return;
+    }
+    g_item_mode = 0;
+    if (g_profile.items[2] <= 0) {
+        set_msg(L"洗牌券库存不足，请到商店购买");
+        return;
+    }
+
+    old_game = g;
+    old_profile = g_profile;
+    if (!controller_use_shuffle(&g)) {
+        g = old_game;
+        match_sync(&g.b);
+        set_msg(L"这次洗牌没有成功，未消耗洗牌券");
+        MessageBeep(MB_ICONHAND);
+        return;
+    }
+    if (!shop_use_item(&g_profile, 2)
+        || !profile_save(&g_profile, PROFILE_SAVE_PATH)) {
+        g = old_game;
+        g_profile = old_profile;
+        match_sync(&g.b);
+        g_view = g.b;
+        set_msg(L"库存保存失败，洗牌未使用");
+        MessageBeep(MB_ICONHAND);
+        return;
+    }
+
+    g_view = g.b;
+    g_sel_r = g_sel_c = -1;
+    g_hint_a.r = g_hint_b.r = -1;
+    g_hover_item = -1;
+    set_msg(L"洗牌成功！宝石已重新排列");
+    MessageBeep(MB_OK);
+    if (!save_run()) set_msg(L"洗牌成功，但自动存档失败");
 }
 
 static void on_map_click(int x, int y)
@@ -2522,6 +2695,7 @@ static void on_map_click(int x, int y)
 static void open_shop_from(screen_t from)
 {
     play_close_settings();
+    g_item_mode = 0;
     g_shop_return = from;
     g_screen = SCR_SHOP;
     g_hover_shop_entry = 0;
@@ -2618,6 +2792,7 @@ static void on_mouse_move(int x, int y)
     int old_buy = g_hover_buy;
     int old_confirm = g_hover_confirm;
     int old_play = g_hover_play_btn;
+    int old_item = g_hover_item;
     int old_settings = g_hover_settings_item;
     int old_result_next = g_hover_result_next;
     int old_result_retry = g_hover_result_retry;
@@ -2650,6 +2825,7 @@ static void on_mouse_move(int x, int y)
         g_msg[0] = 0;   /* 地图上的提示只是小浮条，鼠标一移动就收起来 */
 
     g_hover_play_btn = 0;
+    g_hover_item = -1;
     g_hover_settings_item = -1;
     g_hover_result_next = 0;
     g_hover_result_retry = 0;
@@ -2662,6 +2838,7 @@ static void on_mouse_move(int x, int y)
             g_hover_result_retry = hit_result_secondary_button(x, y, 0);
             g_hover_result_map = hit_result_secondary_button(x, y, 1);
         } else if (g.state == ST_WAIT) {
+            g_hover_item = hit_play_item(x, y);
             if (hit_play_undo_button(x, y)) g_hover_play_btn = 1;
             else if (hit_play_hint_button(x, y)) g_hover_play_btn = 2;
             else if (hit_play_shop_button(x, y)) g_hover_play_btn = 3;
@@ -2673,6 +2850,7 @@ static void on_mouse_move(int x, int y)
         || g_hover_rules_btn != old_rules
         || g_hover_back != old_back || g_hover_buy != old_buy
         || g_hover_confirm != old_confirm || g_hover_play_btn != old_play
+        || g_hover_item != old_item
         || g_hover_settings_item != old_settings || g_hover_result_next != old_result_next
         || g_hover_result_retry != old_result_retry || g_hover_result_map != old_result_map)
         InvalidateRect(g_hwnd, NULL, FALSE);
@@ -2735,8 +2913,42 @@ static void on_click(int x, int y)
         play_open_settings();
         return;
     }
-    if (hit_play_undo_button(x, y)) { on_key('Z'); return; }
-    if (hit_play_hint_button(x, y)) { on_key('H'); return; }
+    if (hit_play_undo_button(x, y)) { g_item_mode = 0; on_key('Z'); return; }
+    if (hit_play_hint_button(x, y)) { g_item_mode = 0; on_key('H'); return; }
+    {
+        int item = hit_play_item(x, y);
+        if (item == 0) {
+            g_item_mode = 0;
+            on_key('H');                           /* 免费次数优先，用完才用提示券 */
+            return;
+        }
+        if (item == 1) {
+            if (g_item_mode == 1) {
+                g_item_mode = 0;
+                set_msg(L"已取消锤子");
+            } else if (g_profile.items[1] <= 0) {
+                set_msg(L"锤子库存不足，请到商店购买");
+            } else {
+                g_item_mode = 1;
+                g_sel_r = g_sel_c = -1;
+                g_hint_a.r = g_hint_b.r = -1;
+                set_msg(L"锤子已选中：点一颗普通宝石（Esc 取消）");
+            }
+            return;
+        }
+        if (item == 2) {
+            use_shuffle_item();
+            return;
+        }
+    }
+    if (g_item_mode == 1) {
+        if (!xy_to_cell(x, y, &r, &c)) return;
+        {
+            cell_t target = { r, c };
+            use_hammer_item_at(target);
+        }
+        return;
+    }
     if (!xy_to_cell(x, y, &r, &c)) return;
 
     g_hint_a.r = g_hint_b.r = -1;
@@ -2800,6 +3012,7 @@ static void on_key(WPARAM key)
             g_screen = g_rules_return;
             g_hover_back = 0;
         } else {
+            g_item_mode = 0;
             g_rules_return = g_screen;
             g_screen = SCR_RULES;
             g_hover_rules_btn = 0;
@@ -2809,6 +3022,11 @@ static void on_key(WPARAM key)
     }
     if (key == VK_ESCAPE) {
         if (g_anim.kind != ANIM_NONE) return;
+        if (g_screen == SCR_PLAY && g_item_mode == 1) {
+            g_item_mode = 0;
+            set_msg(L"已取消锤子");
+            return;
+        }
         if (g_screen == SCR_RULES) {
             g_screen = g_rules_return;
             g_hover_back = 0;
@@ -2831,6 +3049,7 @@ static void on_key(WPARAM key)
             g_hover_level = -1;
             g_sel_r = g_sel_c = -1;
             g_hint_a.r = g_hint_b.r = -1;
+            g_item_mode = 0;
             set_msg(saved ? L"已返回关卡图" : L"已返回关卡图（未存档）");
         }
         return;
@@ -2842,6 +3061,7 @@ static void on_key(WPARAM key)
     }
     if (g_screen != SCR_PLAY) return;
     if (g_anim.kind != ANIM_NONE) return;
+    g_item_mode = 0;
 
     if (key == 'Z') {
         if (controller_can_undo(&g) && controller_undo(&g)) {
@@ -2854,24 +3074,55 @@ static void on_key(WPARAM key)
         }
     } else if (key == 'H') {
         cell_t a, b;
+        int used_ticket = 0;
+        wchar_t buf[96];
         g_hint_a.r = g_hint_b.r = -1;
+        if (g.state != ST_WAIT) {
+            set_msg(L"本局已经结束");
+            return;
+        }
         if (controller_use_hint(&g, &a, &b)) {
-            /* 每局 3 次提示是免费的：只扣本局次数，不扣商店提示券。 */
-            g_hint_a = a;
-            g_hint_b = b;
-            /* 提示是两颗一起亮；不要再用紫色选中框单独圈住第一颗。 */
-            g_sel_r = g_sel_c = -1;
-            set_msg(L"提示：高亮的两颗宝石可以交换");
+            /* 每局前 3 次提示免费：只扣本局次数，不扣商店提示券。 */
         } else if (g.hint_left <= 0) {
-            set_msg(L"本局提示次数用完");
+            profile_t old_profile;
+            if (g_profile.items[0] <= 0) {
+                set_msg(L"本局免费提示已用完，提示券也不足");
+                return;
+            }
+            /* 免费次数用完后，才把提示券当作额外提示：先找到可行交换再扣券。 */
+            if (!controller_hint(&g, &a, &b)) {
+                set_msg(L"当前没有可行交换，不消耗提示券");
+                return;
+            }
+            old_profile = g_profile;
+            if (!shop_use_item(&g_profile, 0)
+                || !profile_save(&g_profile, PROFILE_SAVE_PATH)) {
+                g_profile = old_profile;
+                set_msg(L"提示券保存失败，本次提示未使用");
+                MessageBeep(MB_ICONHAND);
+                return;
+            }
+            used_ticket = 1;
         } else {
             set_msg(L"当前没有可行交换");
+            return;
+        }
+        g_hint_a = a;
+        g_hint_b = b;
+        /* 提示是两颗一起亮；不要再用紫色选中框单独圈住第一颗。 */
+        g_sel_r = g_sel_c = -1;
+        if (used_ticket) {
+            swprintf(buf, 96, L"已用 1 张提示券，还剩 %d 张", g_profile.items[0]);
+            set_msg(buf);
+        } else {
+            set_msg(L"免费提示：高亮的两颗宝石可以交换");
         }
     } else if (key == 'R') {
         game_new(&g, g.level, (unsigned)GetTickCount());
         anim_stop();
         g_sel_r = g_sel_c = -1;
         g_hint_a.r = g_hint_b.r = -1;
+        g_item_mode = 0;
         reset_result_state();
         set_msg(L"点两颗相邻宝石交换");
         if (!save_run()) set_msg(L"自动存档失败，请检查文件夹");
@@ -3237,7 +3488,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.4",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.5",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
