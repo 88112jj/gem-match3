@@ -152,8 +152,22 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
     /* ---- ② 快照入栈 → 交换 → 扣步数 ---- */
     undo_push(&g->undo, g);
     go(g, ST_SWAP);
+
+    /* 特效元数据要和宝石一起交换。两个特效互换时 grid 两边都还是特效标记，
+       match_sync() 无法凭位置猜出“谁是谁”（尤其不同方向、不同底色）；
+       这里显式把 a、b 两格的旁路表条目也交换（用 B 现有的 snapshot/restore）。 */
+    match_fx_entry_t fx_before[BOARD_ROWS][BOARD_COLS];
+    match_fx_entry_t fx_after[BOARD_ROWS][BOARD_COLS];
+    match_fx_snapshot(&g->b, fx_before);
     board_swap(&g->b, a, b);
-    match_sync(&g->b);            /* 交换后特效元数据跟着格子走，match_scan 才能按底色判定 */
+    memcpy(fx_after, fx_before, sizeof fx_after);
+    {
+        match_fx_entry_t tmp = fx_after[a.r][a.c];
+        fx_after[a.r][a.c] = fx_after[b.r][b.c];
+        fx_after[b.r][b.c] = tmp;
+    }
+    if (!match_fx_restore(&g->b, fx_after))
+        match_sync(&g->b);        /* 兜底；正常交换（含双特效）不会失败 */
     g->moves_left--;
 
     go(g, ST_VALIDATE);
@@ -189,9 +203,8 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         match_scan(&g->b, &probe);
         if (probe.cells.count == 0) {
             board_swap(&g->b, a, b);
-            match_sync(&g->b);        /* 棋盘换回后，特效旁路表也要回到原位 */
             g->moves_left++;
-            undo_pop(&g->undo, g);        /* 栈也要退，否则撤销会多一步 */
+            undo_pop(&g->undo, g);        /* 同时把棋盘、种子、特效旁路表恢复到交换前 */
             go(g, ST_WAIT);
             out->valid = 0;
             set_msg(out, "这次交换没有形成消除");

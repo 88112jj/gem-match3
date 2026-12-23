@@ -35,6 +35,7 @@ typedef struct {
     int     moves[UNDO_DEPTH];
     int     collected[UNDO_DEPTH];
     unsigned seed[UNDO_DEPTH];       /* 必须存：否则撤销后重走同一步，补出的宝石不一样 */
+    unsigned char fx[UNDO_DEPTH][MAX_CELLS]; /* 特效旁路表快照（高4位kind 低4位color，每格1字节） */
     int     sp;                      /* 栈顶，0 表示空栈 */
 } undo_stack_t;
 
