@@ -10,7 +10,7 @@
 #pragma comment(lib, "msimg32.lib")
 
 /* ============================================================
-   ui_win32.c —— D 模块 v1.5
+   ui_win32.c —— D 模块 v1.5.1
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    关卡图：读 levelmap 节点/解锁 + profile 最佳星数
    商店：读 shop 的静态商品表，购买成功写 profile 存档
@@ -1188,12 +1188,12 @@ static void paint_map(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.5", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+    draw_text(hdc, L"v1.5.1", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
               RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
 /* ============================================================
-   商店页（v1.5）
+   商店页（v1.5.1）
    商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
    界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
    ============================================================ */
@@ -1803,7 +1803,7 @@ static void paint_shop(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    draw_text(hdc, L"v1.5", WIN_W - 90, WIN_H - 30, 50, 20,
+    draw_text(hdc, L"v1.5.1", WIN_W - 110, WIN_H - 30, 70, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
@@ -1898,7 +1898,7 @@ static void paint_rules(HDC hdc)
                   84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    draw_text(hdc, L"v1.5", WIN_W - 100, WIN_H - 30, 60, 20,
+    draw_text(hdc, L"v1.5.1", WIN_W - 100, WIN_H - 30, 60, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -2224,7 +2224,7 @@ static void paint(HDC hdc)
         }
     }
 
-    draw_text(hdc, L"v1.5", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v1.5.1", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
     }
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
@@ -2662,6 +2662,43 @@ static void use_shuffle_item(void)
     if (!save_run()) set_msg(L"洗牌成功，但自动存档失败");
 }
 
+/* 直接使用一张提示券：不占用每局的 3 次免费提示，没找到可行交换也不扣券。 */
+static int use_hint_ticket(void)
+{
+    cell_t a, b;
+    profile_t old_profile;
+    wchar_t buf[96];
+
+    g_hint_a.r = g_hint_b.r = -1;
+    if (g.state != ST_WAIT) {
+        set_msg(L"本局已经结束");
+        return 0;
+    }
+    if (g_profile.items[0] <= 0) {
+        set_msg(L"提示券不足，请到商店购买");
+        MessageBeep(MB_ICONHAND);
+        return 0;
+    }
+    if (!controller_hint(&g, &a, &b)) {
+        set_msg(L"当前没有可行交换，不消耗提示券");
+        return 0;
+    }
+    old_profile = g_profile;
+    if (!shop_use_item(&g_profile, 0)
+        || !profile_save(&g_profile, PROFILE_SAVE_PATH)) {
+        g_profile = old_profile;
+        set_msg(L"提示券保存失败，本次提示未使用");
+        MessageBeep(MB_ICONHAND);
+        return 0;
+    }
+    g_hint_a = a;
+    g_hint_b = b;
+    g_sel_r = g_sel_c = -1;
+    swprintf(buf, 96, L"已用 1 张提示券，还剩 %d 张", g_profile.items[0]);
+    set_msg(buf);
+    return 1;
+}
+
 static void on_map_click(int x, int y)
 {
     if (hit_map_rules_button(x, y)) {
@@ -2919,7 +2956,7 @@ static void on_click(int x, int y)
         int item = hit_play_item(x, y);
         if (item == 0) {
             g_item_mode = 0;
-            on_key('H');                           /* 免费次数优先，用完才用提示券 */
+            use_hint_ticket();                     /* 点提示券卡直接扣 1 张，不占免费次数 */
             return;
         }
         if (item == 1) {
@@ -3074,8 +3111,6 @@ static void on_key(WPARAM key)
         }
     } else if (key == 'H') {
         cell_t a, b;
-        int used_ticket = 0;
-        wchar_t buf[96];
         g_hint_a.r = g_hint_b.r = -1;
         if (g.state != ST_WAIT) {
             set_msg(L"本局已经结束");
@@ -3083,39 +3118,16 @@ static void on_key(WPARAM key)
         }
         if (controller_use_hint(&g, &a, &b)) {
             /* 每局前 3 次提示免费：只扣本局次数，不扣商店提示券。 */
+            g_hint_a = a;
+            g_hint_b = b;
+            /* 提示是两颗一起亮；不要再用紫色选中框单独圈住第一颗。 */
+            g_sel_r = g_sel_c = -1;
+            set_msg(L"免费提示：高亮的两颗宝石可以交换");
         } else if (g.hint_left <= 0) {
-            profile_t old_profile;
-            if (g_profile.items[0] <= 0) {
-                set_msg(L"本局免费提示已用完，提示券也不足");
-                return;
-            }
-            /* 免费次数用完后，才把提示券当作额外提示：先找到可行交换再扣券。 */
-            if (!controller_hint(&g, &a, &b)) {
-                set_msg(L"当前没有可行交换，不消耗提示券");
-                return;
-            }
-            old_profile = g_profile;
-            if (!shop_use_item(&g_profile, 0)
-                || !profile_save(&g_profile, PROFILE_SAVE_PATH)) {
-                g_profile = old_profile;
-                set_msg(L"提示券保存失败，本次提示未使用");
-                MessageBeep(MB_ICONHAND);
-                return;
-            }
-            used_ticket = 1;
+            /* 免费次数用完后，再点底部的提示按钮才把提示券当作额外提示。 */
+            use_hint_ticket();
         } else {
             set_msg(L"当前没有可行交换");
-            return;
-        }
-        g_hint_a = a;
-        g_hint_b = b;
-        /* 提示是两颗一起亮；不要再用紫色选中框单独圈住第一颗。 */
-        g_sel_r = g_sel_c = -1;
-        if (used_ticket) {
-            swprintf(buf, 96, L"已用 1 张提示券，还剩 %d 张", g_profile.items[0]);
-            set_msg(buf);
-        } else {
-            set_msg(L"免费提示：高亮的两颗宝石可以交换");
         }
     } else if (key == 'R') {
         game_new(&g, g.level, (unsigned)GetTickCount());
@@ -3488,7 +3500,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.5",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.5.1",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
