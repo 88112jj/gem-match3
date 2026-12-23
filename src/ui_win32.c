@@ -1815,9 +1815,19 @@ static void paint_shop(HDC hdc)
 static void paint_rules(HDC hdc)
 {
     if (g_rules_page_bmp && g_sprite_dc) {
+        /* 先绘制实时主地图作为背景，再把透明的说明面板按原比例叠上去。
+           临时隐藏旧提示，避免从对局打开说明时把对局文案带到地图背景上。 */
+        wchar_t saved_msg[160];
+        wcsncpy(saved_msg, g_msg, 160);
+        saved_msg[159] = 0;
+        g_msg[0] = 0;
+        paint_map(hdc);
+        wcsncpy(g_msg, saved_msg, 160);
+        g_msg[159] = 0;
+
+        BLENDFUNCTION rulesBlend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
         HGDIOBJ oldRules = SelectObject(g_sprite_dc, g_rules_page_bmp);
-        SetStretchBltMode(hdc, HALFTONE);
-        StretchBlt(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, SRCCOPY);
+        AlphaBlend(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, rulesBlend);
         SelectObject(g_sprite_dc, oldRules);
         if (g_hover_back) {
             HPEN ring = CreatePen(PS_SOLID, 3, RGB(255, 242, 177));
@@ -3194,8 +3204,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_play_bg_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\play_bg.bmp", IMAGE_BITMAP,
                                             0, 0, LR_LOADFROMFILE);
         g_settings_dialog_skin_bmp = load_play_badge("assets\\settings_dialog_skin.bgra", 1470, 1110);
-        g_rules_page_bmp = (HBITMAP)LoadImageW(NULL, L"assets\\rules_page.bmp", IMAGE_BITMAP,
-                                              0, 0, LR_LOADFROMFILE);
+        g_rules_page_bmp = load_play_badge("assets\\rules_panel.bgra", 1470, 1110);
         for (int s = 1; s <= 3; ++s) {
             for (int b = s; b <= 3; ++b) {
                 char skin_file[64];
