@@ -1,4 +1,4 @@
-﻿#ifndef MATCH_H
+#ifndef MATCH_H
 #define MATCH_H
 
 /* ================================================================
@@ -143,6 +143,20 @@ void match_reset(void);
 void match_sync(const board_t* b);   /* 让旁路特效表与棋盘对齐（C 在换回/撤销后调用） */
 int  match_fx_kind(cell_t p);
 gem_t match_fx_color(cell_t p);
+
+/* 特效旁路表的存档接口：grid 只存 GEM_ROW/GEM_COL/GEM_CROSS，
+   真实的特效种类（尤其彩虹/炸弹都存成 GEM_CROSS）和原底色需要一起持久化。 */
+typedef struct {
+    int   kind;    /* fx_kind_t */
+    gem_t color;   /* 原有的普通宝石底色 */
+} match_fx_entry_t;
+
+/* 导出整张旁路表；会先对齐棋盘并给缺失的旧数据补默认底色。 */
+void match_fx_snapshot(const board_t* b, match_fx_entry_t out[BOARD_ROWS][BOARD_COLS]);
+/* 按存档恢复整张旁路表；任一格与棋盘标记/种类/底色不一致则整次失败且不改状态。 */
+int  match_fx_restore(const board_t* b, const match_fx_entry_t in[BOARD_ROWS][BOARD_COLS]);
+/* 兼容没有这些字段的旧存档：只靠 grid 标记恢复直线/炸弹种类，并补一个安全的底色。 */
+void match_fx_restore_legacy(const board_t* b);
 
 /* 核心接口：
    match_scan     —— 扫描棋盘，找出所有可消除段与待生成特效；

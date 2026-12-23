@@ -1,4 +1,4 @@
-﻿#include <string.h>
+#include <string.h>
 #include "match.h"
 
 /* 特殊宝石开关：保留原设计（默认启用）。 */
@@ -161,6 +161,77 @@ gem_t match_fx_color(cell_t p)
     if (p.r < 0 || p.r >= BOARD_ROWS || p.c < 0 || p.c >= BOARD_COLS) return GEM_EMPTY;
     if (s_fx[p.r][p.c].kind == FX_NONE) return GEM_EMPTY;
     return s_fx[p.r][p.c].color;
+}
+
+/* 旧存档只留下 grid 标记，无法知道直线宝石原来属于哪一种颜色。
+   给一个主题色兜底，至少读档后仍显示正确的宝石插画并能正常参与游戏；
+   新存档会完整记录原底色，不会走这里。 */
+static gem_t legacy_fx_color(int kind)
+{
+    if (kind == FX_ROW) return GEM_B;
+    if (kind == FX_COL) return GEM_P;
+    return GEM_R;
+}
+
+static void repair_missing_fx_colors(void)
+{
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            if (s_fx[r][c].kind == FX_NONE) continue;
+            if (s_fx[r][c].color >= GEM_R && s_fx[r][c].color <= GEM_B) continue;
+            s_fx[r][c].color = legacy_fx_color(s_fx[r][c].kind);
+        }
+    }
+}
+
+void match_fx_snapshot(const board_t* b, match_fx_entry_t out[BOARD_ROWS][BOARD_COLS])
+{
+    if (out == 0) return;
+    if (b != 0) {
+        sync_fx_table(b);
+        repair_missing_fx_colors();
+    }
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            out[r][c].kind = s_fx[r][c].kind;
+            out[r][c].color = s_fx[r][c].color;
+        }
+    }
+}
+
+int match_fx_restore(const board_t* b, const match_fx_entry_t in[BOARD_ROWS][BOARD_COLS])
+{
+    fx_slot_t tmp[BOARD_ROWS][BOARD_COLS];
+    if (b == 0 || in == 0) return 0;
+    memset(tmp, 0, sizeof tmp);
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            gem_t g = b->grid[r][c];
+            int kind = in[r][c].kind;
+            gem_t color = in[r][c].color;
+            if (g < GEM_CROSS) {
+                if (kind != FX_NONE || color != GEM_EMPTY) return 0;
+                continue;
+            }
+            if (kind != FX_ROW && kind != FX_COL && kind != FX_RAINBOW && kind != FX_BOMB)
+                return 0;
+            if (color < GEM_R || color > GEM_B) return 0;
+            if (kind == FX_ROW && g != GEM_ROW) return 0;
+            if (kind == FX_COL && g != GEM_COL) return 0;
+            if ((kind == FX_RAINBOW || kind == FX_BOMB) && g != GEM_CROSS) return 0;
+            tmp[r][c].kind = kind;
+            tmp[r][c].color = color;
+        }
+    }
+    memcpy(s_fx, tmp, sizeof s_fx);
+    return 1;
+}
+
+void match_fx_restore_legacy(const board_t* b)
+{
+    if (b == 0) return;
+    sync_fx_table(b);
+    repair_missing_fx_colors();
 }
 
 /* ========== 核心 1：扫描，找横≥3 / 竖≥3 的段 ==========
