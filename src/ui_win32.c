@@ -10,7 +10,7 @@
 #pragma comment(lib, "msimg32.lib")
 
 /* ============================================================
-   ui_win32.c —— D 模块 v1.6
+   ui_win32.c —— D 模块 v1.6.1
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    关卡图：读 levelmap 节点/解锁 + profile 最佳星数
    商店：读 shop 的静态商品表，购买成功写 profile 存档
@@ -1221,12 +1221,12 @@ static void paint_map(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.6", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+    draw_text(hdc, L"v1.6.1", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
               RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
 /* ============================================================
-   商店页（v1.6）
+   商店页（v1.6.1）
    商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
    界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
    ============================================================ */
@@ -1408,13 +1408,14 @@ static int result_can_go_next(void)
 }
 
 /* 参考图版结算按本次星级和最佳成绩选图：1–3 星各有对应的金星数量和
-   +1/+2/+3 奖励，不把参考图里的“三星/+3”写死。 */
+   +1/+2/+3 奖励，不把参考图里的“三星/+3”写死。
+   最后一关没有下一关可去，同样用新版插画，只把其中的“下一关”换成通关徽章。 */
 static HBITMAP win_skin_for_result(void)
 {
     int stars = g_last_stars;
     int best;
     if (g.state != ST_OVER || g_anim.kind != ANIM_NONE || !g_last_saved) return NULL;
-    if (!result_can_go_next() || g_last_reward != stars) return NULL;
+    if (g_last_reward != stars) return NULL;
     if (stars < 1 || stars > META_MAX_STARS) return NULL;
     best = g_profile.levels[g.level].best_stars;
     if (best < stars || best > META_MAX_STARS) return NULL;
@@ -1842,7 +1843,7 @@ static void paint_shop(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    draw_text(hdc, L"v1.6", WIN_W - 110, WIN_H - 30, 70, 20,
+    draw_text(hdc, L"v1.6.1", WIN_W - 110, WIN_H - 30, 70, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
@@ -1947,7 +1948,7 @@ static void paint_rules(HDC hdc)
                   84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    draw_text(hdc, L"v1.6", WIN_W - 100, WIN_H - 30, 60, 20,
+    draw_text(hdc, L"v1.6.1", WIN_W - 100, WIN_H - 30, 60, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -2284,7 +2285,7 @@ static void paint(HDC hdc)
         }
     }
 
-    draw_text(hdc, L"v1.6", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v1.6.1", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
     }
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
@@ -2297,6 +2298,30 @@ static void paint(HDC hdc)
             AlphaBlend(hdc, DIALOG_SKIN_X, DIALOG_SKIN_Y, DIALOG_SKIN_W, DIALOG_SKIN_H,
                        g_sprite_dc, 0, 0, 1470, 1110, skin_blend);
             SelectObject(g_sprite_dc, oldSkin);
+            if (!result_can_go_next()) {
+                /* 旧版“下一关”位置：最后一关没有下一关，用暖金通关徽章覆盖。
+                   位置按 1470×1110 的插画等比换算到 980×740 逻辑坐标。 */
+                const int bx = 326, by = 420, bw = 298, bh = 88;
+                HBRUSH rim = CreateSolidBrush(RGB(214, 150, 58));
+                HBRUSH fill = CreateSolidBrush(RGB(255, 216, 113));
+                HBRUSH gloss = CreateSolidBrush(RGB(255, 238, 173));
+                HGDIOBJ oldBrush = SelectObject(hdc, rim);
+                HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+                RoundRect(hdc, bx, by, bx + bw, by + bh, 38, 38);
+                SelectObject(hdc, fill);
+                RoundRect(hdc, bx + 3, by + 3, bx + bw - 3, by + bh - 3, 32, 32);
+                SelectObject(hdc, gloss);
+                RoundRect(hdc, bx + 18, by + 8, bx + bw - 18, by + 19, 12, 12);
+                SelectObject(hdc, oldPen);
+                SelectObject(hdc, oldBrush);
+                DeleteObject(gloss);
+                DeleteObject(fill);
+                DeleteObject(rim);
+                draw_text(hdc, (g.level + 1 >= g_level_node_count || g.level + 1 >= LEVELMAP_NODE_COUNT)
+                               ? L"全部关卡通关！" : L"关卡通关！",
+                          bx, by + 2, bw, bh, g_fNotice, RGB(111, 62, 18),
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
             return;
         }
         level_result_t rr;
@@ -3005,7 +3030,12 @@ static void on_click(int x, int y)
             on_key(VK_ESCAPE);
             return;
         }
-        set_msg(result_can_go_next() ? L"按 R 再玩一次，或点下一关继续" : L"本局结束啦，按 R 重开");
+        if (result_can_go_next())
+            set_msg(L"按 R 再玩一次，或点下一关继续");
+        else if (g_last_stars > 0)
+            set_msg(L"全部关卡通关啦！可重新开始或返回主地图");
+        else
+            set_msg(L"本局结束啦，按 R 重开");
         return;
     }
     if (hit_play_shop_button(x, y)) {
@@ -3580,7 +3610,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6.1",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
