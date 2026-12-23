@@ -155,6 +155,142 @@ static void test_item_apis(void)
 
 }
 
+static void test_fx_save_roundtrip(void)
+{
+    printf("== 21. 特殊宝石存档：种类和底色不丢失 ==================\n");
+    {
+        board_t init;
+        game_t g, loaded;
+        match_fx_entry_t want[BOARD_ROWS][BOARD_COLS];
+        match_fx_entry_t got[BOARD_ROWS][BOARD_COLS];
+        quiet_board(&init);
+        init.grid[0][0] = GEM_ROW;
+        init.grid[0][2] = GEM_COL;
+        init.grid[0][4] = GEM_CROSS;
+        init.grid[0][6] = GEM_CROSS;
+        game_new_with_board(&g, 9, 123u, &init);
+
+        memset(want, 0, sizeof want);
+        want[0][0].kind = FX_ROW;     want[0][0].color = GEM_R;
+        want[0][2].kind = FX_COL;     want[0][2].color = GEM_B;
+        want[0][4].kind = FX_RAINBOW; want[0][4].color = GEM_G;
+        want[0][6].kind = FX_BOMB;    want[0][6].color = GEM_Y;
+        CHECK(match_fx_restore(&g.b, want) == 1, "四种特效：横/竖/彩虹/炸弹及底色写入旁路表");
+
+        match_fx_snapshot(&g.b, got);
+        CHECK(memcmp(want, got, sizeof want) == 0, "快照完整保留种类与原底色");
+        CHECK(controller_save(&g, "test_fx_save.txt"), "带特殊宝石的进度保存成功");
+
+        match_reset();
+        game_new_with_board(&loaded, 0, 1u, 0);
+        CHECK(controller_load(&loaded, "test_fx_save.txt"), "带特殊宝石的进度读取成功");
+        CHECK(same_board(&g.b, &loaded.b), "读档后棋盘逐格一致");
+        CHECK(match_fx_kind((cell_t){0,0}) == FX_ROW && match_fx_color((cell_t){0,0}) == GEM_R,
+              "读档后横特效仍是横，原底色红保留");
+        CHECK(match_fx_kind((cell_t){0,2}) == FX_COL && match_fx_color((cell_t){0,2}) == GEM_B,
+              "读档后竖特效仍是竖，原底色蓝保留");
+        CHECK(match_fx_kind((cell_t){0,4}) == FX_RAINBOW && match_fx_color((cell_t){0,4}) == GEM_G,
+              "读档后同样存成 GEM_CROSS 的彩虹仍是彩虹，原底色绿保留");
+        CHECK(match_fx_kind((cell_t){0,6}) == FX_BOMB && match_fx_color((cell_t){0,6}) == GEM_Y,
+              "读档后炸弹仍是炸弹，原底色黄保留");
+        CHECK(match_fx_kind((cell_t){0,1}) == FX_NONE && match_fx_kind((cell_t){0,5}) == FX_NONE,
+              "读档后普通格不会被误标成特效");
+
+        /* 旧版存档只有前十行（没有 FX 段），仍须可读，并给直线/炸弹补上安全底色。 */
+        {
+            FILE *src = fopen("test_fx_save.txt", "r");
+            FILE *old = fopen("test_fx_legacy.txt", "w");
+            char line[512];
+            int n = 0;
+            CHECK(src != 0 && old != 0, "准备旧格式存档文件");
+            if (src && old) {
+                while (n < 10 && fgets(line, sizeof line, src)) {
+                    fputs(line, old);
+                    ++n;
+                }
+            }
+            if (src) fclose(src);
+            if (old) fclose(old);
+            CHECK(n == 10, "旧格式只复制 GEM3 头、数值和棋盘共 10 行");
+        }
+        match_reset();
+        game_new_with_board(&loaded, 0, 1u, 0);
+        CHECK(controller_load(&loaded, "test_fx_legacy.txt"), "没有 FX 段的旧存档仍可读取");
+        CHECK(same_board(&g.b, &loaded.b), "旧存档读回的棋盘仍逐格一致");
+        CHECK(match_fx_kind((cell_t){0,0}) == FX_ROW
+              && match_fx_color((cell_t){0,0}) == GEM_B,
+              "旧存档横特效回退为蓝色宝石插画，可继续游戏");
+        CHECK(match_fx_kind((cell_t){0,2}) == FX_COL
+              && match_fx_color((cell_t){0,2}) == GEM_P,
+              "旧存档竖特效回退为紫色宝石插画，可继续游戏");
+        CHECK(match_fx_kind((cell_t){0,4}) == FX_BOMB
+              && match_fx_color((cell_t){0,4}) == GEM_R,
+              "旧存档 GEM_CROSS 按炸弹兼容猜测并补红底色");
+
+        remove("test_fx_save.txt");
+        remove("test_fx_legacy.txt");
+    }
+}
+
+static void test_animation_fx_snapshots(void)
+{
+    printf("== 22. 动画逐轮快照：直线特效移动时不丢种类/底色 ==========\n");
+    {
+        /* B 的常规级联：下方三连消除后，上面的竖特效随重力下落一格。 */
+        board_t b;
+        match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
+        round_t rounds[MAX_CASCADE];
+        unsigned seed = 17u;
+        quiet_board(&b);
+        b.grid[1][2] = b.grid[1][3] = b.grid[1][4] = GEM_R;
+        b.grid[0][4] = GEM_COL;
+        memset(fx, 0, sizeof fx);
+        fx[0][4].kind = FX_COL;
+        fx[0][4].color = GEM_Y;
+        CHECK(match_fx_restore(&b, fx) == 1, "摆盘：竖特效在 (0,4)，下方(1,2..4)有三连");
+        int n = match_resolve(&b, &seed, rounds, MAX_CASCADE);
+        CHECK(n >= 1, "级联至少产生一轮");
+        if (n >= 1) {
+            unsigned char before = rounds[0].fx_before[0 * BOARD_COLS + 4];
+            unsigned char after = rounds[0].fx_after[1 * BOARD_COLS + 4];
+            unsigned char old = rounds[0].fx_after[0 * BOARD_COLS + 4];
+            CHECK(rounds[0].before.grid[0][4] == GEM_COL &&
+                  rounds[0].after.grid[1][4] == GEM_COL, "盘中竖特效从(0,4)落到(1,4)");
+            CHECK((before >> 4) == FX_COL && (before & 15) == GEM_Y,
+                  "CLEAR 用的 before 快照仍是竖/黄，不会拿最终盘面的空表来画");
+            CHECK((after >> 4) == FX_COL && (after & 15) == GEM_Y,
+                  "FALL 用的 after 快照把竖/黄元数据带到了落点");
+            CHECK(old == 0, "原位置 after 快照不是残留的幽灵特效");
+        }
+    }
+    {
+        /* C 自造的锤子轮：底格被敲掉后，整列下移一格，竖特效也要移对位置。 */
+        board_t init;
+        match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
+        game_t g;
+        turn_result_t tr;
+        quiet_board(&init);
+        init.grid[0][3] = GEM_ROW;
+        game_new_with_board(&g, 9, 9u, &init);
+        memset(fx, 0, sizeof fx);
+        fx[0][3].kind = FX_ROW;
+        fx[0][3].color = GEM_G;
+        CHECK(match_fx_restore(&g.b, fx) == 1, "摆盘：横特效在 (0,3)");
+        CHECK(controller_use_hammer(&g, (cell_t){7,3}, &tr) == 1, "锤子敲掉同列底部普通宝石");
+        CHECK(tr.valid && tr.round_count >= 1, "锤子产生可播放的动画轮次");
+        if (tr.valid && tr.round_count >= 1) {
+            unsigned char before = tr.rounds[0].fx_before[0 * BOARD_COLS + 3];
+            unsigned char after = tr.rounds[0].fx_after[1 * BOARD_COLS + 3];
+            CHECK((before >> 4) == FX_ROW && (before & 15) == GEM_G,
+                  "锤子轮 before 快照记录横/绿");
+            CHECK((after >> 4) == FX_ROW && (after & 15) == GEM_G,
+                  "锤子轮 after 快照：横/绿随下落到(1,3)");
+            CHECK(tr.rounds[0].fx_after[0 * BOARD_COLS + 3] == 0,
+                  "锤子轮 after 的旧位置无幽灵特效");
+        }
+    }
+}
+
 static void test_use_limits(void)
 {
     board_t init; crafted_board(&init);
@@ -749,6 +885,8 @@ int main(void)
 
     test_use_limits();
     test_minimum_testset_extra();
+    test_fx_save_roundtrip();
+    test_animation_fx_snapshots();
 
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;

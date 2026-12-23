@@ -211,6 +211,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         memset(rd, 0, sizeof *rd);
         rd->index = 1;
         rd->before = g->b;
+        match_fx_snapshot_codes(&g->b, rd->fx_before);
         rd->cleared = blast;
         for (int i = 0; i < blast.count; ++i) {
             cell_t p = blast.cells[i];
@@ -224,6 +225,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
             memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
             rd->fall_count = nfall;
         }
+        match_fx_after_gravity(&blast, falls, rd->fall_count);
 
         /* v0.5.1：refilled 必须在 board_gravity 之后统计。
            之前写在 gravity 之前，把“会被下落宝石填上的格子”也算成了补充，
@@ -237,6 +239,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         }
         board_refill(&g->b, &g->seed);
         rd->after = g->b;
+        match_fx_snapshot_codes(&g->b, rd->fx_after);
         n = 1;
     }
     if (n < MAX_CASCADE) {
@@ -338,6 +341,7 @@ int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
     memset(rd, 0, sizeof *rd);
     rd->index = 1;
     rd->before = g->b;
+    match_fx_snapshot_codes(&g->b, rd->fx_before);
     rd->cleared.bits = 1ULL << (p.r * BOARD_COLS + p.c);
     rd->cleared.cells[0] = p;
     rd->cleared.count = 1;
@@ -349,6 +353,7 @@ int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
         memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
         rd->fall_count = nfall;
     }
+    match_fx_after_gravity(&rd->cleared, falls, rd->fall_count);
 
     rd->refilled = 0;
     for (int rr = 0; rr < BOARD_ROWS; ++rr) {
@@ -359,6 +364,7 @@ int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
     }
     board_refill(&g->b, &g->seed);
     rd->after = g->b;
+    match_fx_snapshot_codes(&g->b, rd->fx_after);
 
     int n = 1;
     if (n < MAX_CASCADE) {
@@ -554,6 +560,7 @@ int controller_save(const game_t *g, const char *path)
 {
     if (!g || !path) return 0;
     FILE *f = fopen(path, "w");
+    match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
     if (!f) return 0;
 
     fprintf(f, "GEM3 1\n");
@@ -567,6 +574,16 @@ int controller_save(const game_t *g, const char *path)
                     (c + 1 == BOARD_COLS) ? '\n' : ' ');
         }
     }
+    /* 仍是 GEM3 1：旧版读取器读完棋盘就会忽略后面的扩展段，保持向后兼容。
+       新读取器恢复真实的特效种类和原底色，尤其是同存为 GEM_CROSS 的彩虹/炸弹。 */
+    match_fx_snapshot(&g->b, fx);
+    fprintf(f, "FX 1\n");
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            fprintf(f, "%d %d%c", fx[r][c].kind, (int)fx[r][c].color,
+                    (c + 1 == BOARD_COLS) ? '\n' : ' ');
+        }
+    }
     fclose(f);
     return 1;
 }
@@ -577,6 +594,8 @@ int controller_load(game_t *g, const char *path)
     unsigned ver = 0;
     FILE *f;
     game_t tmp;
+    match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
+    int has_fx = 0;
 
     if (!g || !path) return 0;
     f = fopen(path, "r");
@@ -607,6 +626,21 @@ int controller_load(game_t *g, const char *path)
             tmp.b.grid[r][c] = (gem_t)v;
         }
     }
+    memset(fx, 0, sizeof fx);
+    if (fscanf(f, "%7s", tag) == 1) {
+        unsigned fx_ver = 0;
+        if (strcmp(tag, "FX") != 0 || fscanf(f, "%u", &fx_ver) != 1 || fx_ver != 1)
+            goto load_fail;
+        for (int r = 0; r < BOARD_ROWS; ++r) {
+            for (int c = 0; c < BOARD_COLS; ++c) {
+                int kind, color;
+                if (fscanf(f, "%d %d", &kind, &color) != 2) goto load_fail;
+                fx[r][c].kind = kind;
+                fx[r][c].color = (gem_t)color;
+            }
+        }
+        has_fx = 1;
+    }
     fclose(f);
 
     tmp.state = ST_WAIT;
@@ -614,13 +648,16 @@ int controller_load(game_t *g, const char *path)
     tmp.undo_left = UNDO_USE_LIMIT;
     undo_init(&tmp.undo);
     log_clear(&tmp.log);
-    match_reset();
+    if (has_fx) {
+        /* 校验失败时不会改调用者或 B 的状态。 */
+        if (!match_fx_restore(&tmp.b, fx)) return 0;
+    } else {
+        /* 旧存档只有 grid 标记：恢复直线/炸弹，并给缺失底色一个安全的默认值。 */
+        match_reset();
+        match_fx_restore_legacy(&tmp.b);
+    }
     *g = tmp;
     log_append(&g->log, EV_SYSTEM, "读档成功", 0);
-    {
-        match_result_t sync;
-        match_scan(&g->b, &sync);   /* 让 B 的特效旁路表与读回的棋盘对齐 */
-    }
     return 1;
 
 load_fail:
