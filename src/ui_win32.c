@@ -10,7 +10,7 @@
 #pragma comment(lib, "msimg32.lib")
 
 /* ============================================================
-   ui_win32.c —— D 模块 v1.6.2
+   ui_win32.c —— D 模块 v1.6.3
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    关卡图：读 levelmap 节点/解锁 + profile 最佳星数
    商店：读 shop 的静态商品表，购买成功写 profile 存档
@@ -102,6 +102,7 @@ static HFONT g_fTitle, g_fBig, g_fMid, g_fSmall;
 static HFONT g_fLetter, g_fFx;
 static HFONT g_fNotice;
 static HFONT g_fBadge;
+static HFONT g_fLoseScore, g_fLoseScoreSmall, g_fLoseTarget;
 static HBRUSH g_brGem[GEM_KIND_NUM];
 static HBRUSH g_brGemTrail[GEM_KIND_NUM];   /* 下落拖影用的浅色宝石笔刷 */
 static HBRUSH g_brBg, g_brPanel;
@@ -119,6 +120,7 @@ static HBITMAP g_settings_dialog_skin_bmp = NULL; /* 参考图版设置弹窗（
 static HBITMAP g_win_skin_bmp[3][3]; /* [本次星级-1][最佳星级-1]：1–3 星过关图（预乘透明 BGRA） */
 static HBITMAP g_rules_page_bmp = NULL; /* 新版玩法说明整页界面（含补图与关闭按钮） */
 static HBITMAP g_welcome_popup_bmp = NULL; /* 启动欢迎弹窗（预乘透明 BGRA） */
+static HBITMAP g_lose_skin_bmp = NULL;     /* 新版挑战失败结算弹窗（预乘透明 BGRA） */
 static HBITMAP g_shop_bg_bmp = NULL;
 static HBITMAP g_shop_detail_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
 static HBITMAP g_shop_detail_disabled_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
@@ -1221,12 +1223,12 @@ static void paint_map(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.6.2", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+    draw_text(hdc, L"v1.6.3", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
               RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
 /* ============================================================
-   商店页（v1.6.2）
+   商店页（v1.6.3）
    商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
    界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
    ============================================================ */
@@ -1450,6 +1452,13 @@ static int hit_result_next_button(int x, int y)
     return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
+/* 新版“挑战失败”插画：步数耗尽且未过关时显示，不等同于胜利星级图。 */
+static int lose_skin_active(void)
+{
+    return g_lose_skin_bmp != NULL && g.state == ST_OVER && g_anim.kind == ANIM_NONE
+           && g_last_stars == 0;
+}
+
 /* 结算弹窗的两个次要按键：有“下一关”时放在其下方，否则占原来的底部快捷键行。 */
 static void result_secondary_button_rect(int which, int *x, int *y, int *w, int *h)
 {
@@ -1464,6 +1473,21 @@ static void result_secondary_button_rect(int which, int *x, int *y, int *w, int 
             if (y) *y = DIALOG_SKIN_Y + 546 * 85 / 100;
             if (w) *w = 228 * 85 / 100;
             if (h) *h = 80 * 85 / 100;
+        }
+        return;
+    }
+    if (lose_skin_active()) {
+        /* 新版失败插画里两枚按钮的命中框（源图 1448×1086 等比放到 1470×1110）。 */
+        if (which == 0) {
+            if (x) *x = 168;
+            if (y) *y = 468;
+            if (w) *w = 315;
+            if (h) *h = 106;
+        } else {
+            if (x) *x = 495;
+            if (y) *y = 468;
+            if (w) *w = 328;
+            if (h) *h = 106;
         }
         return;
     }
@@ -1843,7 +1867,7 @@ static void paint_shop(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    draw_text(hdc, L"v1.6.2", WIN_W - 110, WIN_H - 30, 70, 20,
+    draw_text(hdc, L"v1.6.3", WIN_W - 110, WIN_H - 30, 70, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
@@ -1948,7 +1972,7 @@ static void paint_rules(HDC hdc)
                   84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    draw_text(hdc, L"v1.6.2", WIN_W - 100, WIN_H - 30, 60, 20,
+    draw_text(hdc, L"v1.6.3", WIN_W - 100, WIN_H - 30, 60, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -2285,7 +2309,7 @@ static void paint(HDC hdc)
         }
     }
 
-    draw_text(hdc, L"v1.6.2", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v1.6.3", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
     }
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
@@ -2330,6 +2354,26 @@ static void paint(HDC hdc)
         HBRUSH edge = CreateSolidBrush(RGB(215, 170, 72));
         HBRUSH paper = CreateSolidBrush(RGB(255, 251, 235));
         controller_result(&g, &rr);
+        if (!rr.win && lose_skin_active()) {
+            /* 新版失败结算插画：扣题前的原图已经清掉示例数字，在这里实时填回
+               本局得分与本关目标分，和为动画计的数值完全同源。 */
+            BLENDFUNCTION skin_blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+            HGDIOBJ oldSkin;
+            DeleteObject(paper);
+            DeleteObject(edge);
+            fill_rect_alpha(hdc, 0, 0, WIN_W, WIN_H, RGB(36, 30, 54), 135);
+            oldSkin = SelectObject(g_sprite_dc, g_lose_skin_bmp);
+            AlphaBlend(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, skin_blend);
+            SelectObject(g_sprite_dc, oldSkin);
+            swprintf(buf, 160, L"%d", g.score);
+            draw_text(hdc, buf, 478, 307, 240, 90,
+                      g.score >= 10000 ? g_fLoseScoreSmall : g_fLoseScore,
+                      RGB(11, 99, 181), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            swprintf(buf, 160, L"%d", g.target_score);
+            draw_text(hdc, buf, 488, 382, 160, 64, g_fLoseTarget,
+                      RGB(159, 98, 72), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            return;
+        }
         has_next = result_can_go_next();
         if (has_next) ph = 448;
         /* 透出并压暗原对局界面，结果卡片直接盖在其上。 */
@@ -3267,6 +3311,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_fFx     = CreateFontW(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fNotice = CreateFontW(-28, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
         g_fBadge  = CreateFontW(-20, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"YouYuan");
+        g_fLoseScore      = CreateFontW(-64, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Arial Rounded MT Bold");
+        g_fLoseScoreSmall = CreateFontW(-46, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Arial Rounded MT Bold");
+        g_fLoseTarget     = CreateFontW(-34, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Arial Rounded MT Bold");
         g_fStar   = CreateFontW(-22, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_fStarBig = CreateFontW(-56, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Symbol");
         g_brBg    = CreateSolidBrush(RGB(255, 250, 239));
@@ -3298,6 +3345,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_settings_dialog_skin_bmp = load_play_badge("assets\\settings_dialog_skin.bgra", 1470, 1110);
         g_rules_page_bmp = load_play_badge("assets\\rules_panel.bgra", 1470, 1110);
         g_welcome_popup_bmp = load_play_badge("assets\\welcome_popup.bgra", 1470, 1110);
+        g_lose_skin_bmp = load_play_badge("assets\\lose_skin.bgra", 1470, 1110);
         for (int s = 1; s <= 3; ++s) {
             for (int b = s; b <= 3; ++b) {
                 char skin_file[64];
@@ -3521,6 +3569,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DeleteObject(g_welcome_popup_bmp);
             g_welcome_popup_bmp = NULL;
         }
+        if (g_lose_skin_bmp) {
+            DeleteObject(g_lose_skin_bmp);
+            g_lose_skin_bmp = NULL;
+        }
         for (int s = 0; s < 3; ++s) {
             for (int b = 0; b < 3; ++b) {
                 if (g_win_skin_bmp[s][b]) {
@@ -3567,6 +3619,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DeleteObject(g_fBadge);
             g_fBadge = NULL;
         }
+        if (g_fLoseScore) { DeleteObject(g_fLoseScore); g_fLoseScore = NULL; }
+        if (g_fLoseScoreSmall) { DeleteObject(g_fLoseScoreSmall); g_fLoseScoreSmall = NULL; }
+        if (g_fLoseTarget) { DeleteObject(g_fLoseTarget); g_fLoseTarget = NULL; }
         PostQuitMessage(0);
         return 0;
     }
@@ -3610,7 +3665,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6.2",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6.3",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
