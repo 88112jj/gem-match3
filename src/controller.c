@@ -211,6 +211,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         memset(rd, 0, sizeof *rd);
         rd->index = 1;
         rd->before = g->b;
+        match_fx_snapshot_codes(&g->b, rd->fx_before);
         rd->cleared = blast;
         for (int i = 0; i < blast.count; ++i) {
             cell_t p = blast.cells[i];
@@ -224,6 +225,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
             memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
             rd->fall_count = nfall;
         }
+        match_fx_after_gravity(&blast, falls, rd->fall_count);
 
         /* v0.5.1：refilled 必须在 board_gravity 之后统计。
            之前写在 gravity 之前，把“会被下落宝石填上的格子”也算成了补充，
@@ -237,6 +239,7 @@ int controller_attempt_swap(game_t *g, cell_t a, cell_t b, turn_result_t *out)
         }
         board_refill(&g->b, &g->seed);
         rd->after = g->b;
+        match_fx_snapshot_codes(&g->b, rd->fx_after);
         n = 1;
     }
     if (n < MAX_CASCADE) {
@@ -338,6 +341,7 @@ int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
     memset(rd, 0, sizeof *rd);
     rd->index = 1;
     rd->before = g->b;
+    match_fx_snapshot_codes(&g->b, rd->fx_before);
     rd->cleared.bits = 1ULL << (p.r * BOARD_COLS + p.c);
     rd->cleared.cells[0] = p;
     rd->cleared.count = 1;
@@ -349,6 +353,7 @@ int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
         memcpy(rd->falls, falls, (size_t)nfall * sizeof(fall_t));
         rd->fall_count = nfall;
     }
+    match_fx_after_gravity(&rd->cleared, falls, rd->fall_count);
 
     rd->refilled = 0;
     for (int rr = 0; rr < BOARD_ROWS; ++rr) {
@@ -359,6 +364,7 @@ int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
     }
     board_refill(&g->b, &g->seed);
     rd->after = g->b;
+    match_fx_snapshot_codes(&g->b, rd->fx_after);
 
     int n = 1;
     if (n < MAX_CASCADE) {

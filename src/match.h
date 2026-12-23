@@ -84,6 +84,13 @@ typedef struct {
     int head, tail, size;          /* 队首下标 / 队尾后一位 / 当前元素个数 */
 } queue_t;
 
+/* 特效旁路表的一格：grid 只存 GEM_ROW/GEM_COL/GEM_CROSS，
+   真实的特效种类（尤其彩虹/炸弹都存成 GEM_CROSS）和原底色放在这里。 */
+typedef struct {
+    int   kind;    /* fx_kind_t */
+    gem_t color;   /* 原有的普通宝石底色 */
+} match_fx_entry_t;
+
 /* ----------------------------------------------------------------
  * round_t：一轮级联的快照
  * 每消除一轮就记录一次“当时棋盘长什么样、消了哪些格、得多少分”，
@@ -105,6 +112,11 @@ typedef struct {
     fall_t   falls[MAX_CELLS];
     int      fall_count;
     uint64_t refilled;
+    /* 和 before / after 棋盘逐格对应的紧凑特效快照（每格 1 字节：
+       高 4 位 kind，低 4 位 color）。D 在动画的 CLEAR/FALL 阶段分别用它
+       们画图，避免拿最终盘面的旁路表去画中途盘面而让直线宝石暂时消失。 */
+    unsigned char fx_before[MAX_CELLS];
+    unsigned char fx_after[MAX_CELLS];
 } round_t;
 
 /* ----------------------------------------------------------------
@@ -144,19 +156,17 @@ void match_sync(const board_t* b);   /* 让旁路特效表与棋盘对齐（C �
 int  match_fx_kind(cell_t p);
 gem_t match_fx_color(cell_t p);
 
-/* 特效旁路表的存档接口：grid 只存 GEM_ROW/GEM_COL/GEM_CROSS，
-   真实的特效种类（尤其彩虹/炸弹都存成 GEM_CROSS）和原底色需要一起持久化。 */
-typedef struct {
-    int   kind;    /* fx_kind_t */
-    gem_t color;   /* 原有的普通宝石底色 */
-} match_fx_entry_t;
-
 /* 导出整张旁路表；会先对齐棋盘并给缺失的旧数据补默认底色。 */
 void match_fx_snapshot(const board_t* b, match_fx_entry_t out[BOARD_ROWS][BOARD_COLS]);
+/* 动画用的一字节紧凑快照：高 4 位 kind，低 4 位 color，按 r*COLS+c 排列。 */
+void match_fx_snapshot_codes(const board_t* b, unsigned char out[MAX_CELLS]);
 /* 按存档恢复整张旁路表；任一格与棋盘标记/种类/底色不一致则整次失败且不改状态。 */
 int  match_fx_restore(const board_t* b, const match_fx_entry_t in[BOARD_ROWS][BOARD_COLS]);
 /* 兼容没有这些字段的旧存档：只靠 grid 标记恢复直线/炸弹种类，并补一个安全的底色。 */
 void match_fx_restore_legacy(const board_t* b);
+/* C 的特殊宝石触发轮/锤子轮自己修改了 board 并调用 board_gravity：
+   按 cleared 删除被清宝石的元数据，再按 falls 把仍存活的特效随下落搬家。 */
+void match_fx_after_gravity(const cellset_t* cleared, const fall_t* falls, int fall_count);
 
 /* 核心接口：
    match_scan     —— 扫描棋盘，找出所有可消除段与待生成特效；

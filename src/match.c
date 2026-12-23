@@ -199,6 +199,21 @@ void match_fx_snapshot(const board_t* b, match_fx_entry_t out[BOARD_ROWS][BOARD_
     }
 }
 
+void match_fx_snapshot_codes(const board_t* b, unsigned char out[MAX_CELLS])
+{
+    if (out == 0) return;
+    if (b != 0) {
+        sync_fx_table(b);
+        repair_missing_fx_colors();
+    }
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            out[r * BOARD_COLS + c] = (unsigned char)((s_fx[r][c].kind << 4)
+                                                      | ((int)s_fx[r][c].color & 15));
+        }
+    }
+}
+
 int match_fx_restore(const board_t* b, const match_fx_entry_t in[BOARD_ROWS][BOARD_COLS])
 {
     fx_slot_t tmp[BOARD_ROWS][BOARD_COLS];
@@ -232,6 +247,35 @@ void match_fx_restore_legacy(const board_t* b)
     if (b == 0) return;
     sync_fx_table(b);
     repair_missing_fx_colors();
+}
+
+void match_fx_after_gravity(const cellset_t* cleared, const fall_t* falls, int fall_count)
+{
+    fx_slot_t moved[BOARD_ROWS][BOARD_COLS];
+    if (cleared != 0) {
+        for (int i = 0; i < cleared->count; ++i) {
+            cell_t p = cleared->cells[i];
+            if (p.r < 0 || p.r >= BOARD_ROWS || p.c < 0 || p.c >= BOARD_COLS) continue;
+            s_fx[p.r][p.c].kind = FX_NONE;
+            s_fx[p.r][p.c].color = GEM_EMPTY;
+        }
+    }
+    if (fall_count <= 0 || falls == 0) return;
+    memset(moved, 0, sizeof moved);
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            if (s_fx[r][c].kind == FX_NONE) continue;
+            cell_t to = { r, c };
+            for (int i = 0; i < fall_count; ++i) {
+                if (falls[i].from.r == r && falls[i].from.c == c) {
+                    to = falls[i].to;
+                    break;
+                }
+            }
+            moved[to.r][to.c] = s_fx[r][c];
+        }
+    }
+    memcpy(s_fx, moved, sizeof s_fx);
 }
 
 /* ========== 核心 1：扫描，找横≥3 / 竖≥3 的段 ==========
@@ -421,6 +465,7 @@ int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
         rd->index = iter + 1;
         rd->cleared = res.cells;          /* 先整份复制 */
         board_clone(b, &rd->before);
+        match_fx_snapshot_codes(b, rd->fx_before);
 
         /* 要变身为特效的格子从 cleared 剔除：它们不消失，只变身 */
         uint64_t gen_mask = 0;
@@ -532,6 +577,7 @@ int match_resolve(board_t* b, unsigned* seed, round_t rounds[], int cap)
         board_refill(b, seed);
         rd->refilled = empty_before_refill;
         board_clone(b, &rd->after);
+        match_fx_snapshot_codes(b, rd->fx_after);
     }
     return n;
 }

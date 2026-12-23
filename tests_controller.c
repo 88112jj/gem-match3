@@ -232,6 +232,65 @@ static void test_fx_save_roundtrip(void)
     }
 }
 
+static void test_animation_fx_snapshots(void)
+{
+    printf("== 22. 动画逐轮快照：直线特效移动时不丢种类/底色 ==========\n");
+    {
+        /* B 的常规级联：下方三连消除后，上面的竖特效随重力下落一格。 */
+        board_t b;
+        match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
+        round_t rounds[MAX_CASCADE];
+        unsigned seed = 17u;
+        quiet_board(&b);
+        b.grid[1][2] = b.grid[1][3] = b.grid[1][4] = GEM_R;
+        b.grid[0][4] = GEM_COL;
+        memset(fx, 0, sizeof fx);
+        fx[0][4].kind = FX_COL;
+        fx[0][4].color = GEM_Y;
+        CHECK(match_fx_restore(&b, fx) == 1, "摆盘：竖特效在 (0,4)，下方(1,2..4)有三连");
+        int n = match_resolve(&b, &seed, rounds, MAX_CASCADE);
+        CHECK(n >= 1, "级联至少产生一轮");
+        if (n >= 1) {
+            unsigned char before = rounds[0].fx_before[0 * BOARD_COLS + 4];
+            unsigned char after = rounds[0].fx_after[1 * BOARD_COLS + 4];
+            unsigned char old = rounds[0].fx_after[0 * BOARD_COLS + 4];
+            CHECK(rounds[0].before.grid[0][4] == GEM_COL &&
+                  rounds[0].after.grid[1][4] == GEM_COL, "盘中竖特效从(0,4)落到(1,4)");
+            CHECK((before >> 4) == FX_COL && (before & 15) == GEM_Y,
+                  "CLEAR 用的 before 快照仍是竖/黄，不会拿最终盘面的空表来画");
+            CHECK((after >> 4) == FX_COL && (after & 15) == GEM_Y,
+                  "FALL 用的 after 快照把竖/黄元数据带到了落点");
+            CHECK(old == 0, "原位置 after 快照不是残留的幽灵特效");
+        }
+    }
+    {
+        /* C 自造的锤子轮：底格被敲掉后，整列下移一格，竖特效也要移对位置。 */
+        board_t init;
+        match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
+        game_t g;
+        turn_result_t tr;
+        quiet_board(&init);
+        init.grid[0][3] = GEM_ROW;
+        game_new_with_board(&g, 9, 9u, &init);
+        memset(fx, 0, sizeof fx);
+        fx[0][3].kind = FX_ROW;
+        fx[0][3].color = GEM_G;
+        CHECK(match_fx_restore(&g.b, fx) == 1, "摆盘：横特效在 (0,3)");
+        CHECK(controller_use_hammer(&g, (cell_t){7,3}, &tr) == 1, "锤子敲掉同列底部普通宝石");
+        CHECK(tr.valid && tr.round_count >= 1, "锤子产生可播放的动画轮次");
+        if (tr.valid && tr.round_count >= 1) {
+            unsigned char before = tr.rounds[0].fx_before[0 * BOARD_COLS + 3];
+            unsigned char after = tr.rounds[0].fx_after[1 * BOARD_COLS + 3];
+            CHECK((before >> 4) == FX_ROW && (before & 15) == GEM_G,
+                  "锤子轮 before 快照记录横/绿");
+            CHECK((after >> 4) == FX_ROW && (after & 15) == GEM_G,
+                  "锤子轮 after 快照：横/绿随下落到(1,3)");
+            CHECK(tr.rounds[0].fx_after[0 * BOARD_COLS + 3] == 0,
+                  "锤子轮 after 的旧位置无幽灵特效");
+        }
+    }
+}
+
 static void test_use_limits(void)
 {
     board_t init; crafted_board(&init);
@@ -827,6 +886,7 @@ int main(void)
     test_use_limits();
     test_minimum_testset_extra();
     test_fx_save_roundtrip();
+    test_animation_fx_snapshots();
 
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;

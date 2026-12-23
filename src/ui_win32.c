@@ -213,11 +213,14 @@ typedef struct {
     DWORD        start;
     turn_result_t tr;
     board_t      before_swap;
+    unsigned char before_swap_fx[MAX_CELLS];
     cell_t       a, b;
     int          round;
 } anim_t;
 
 static anim_t g_anim;
+/* 动画期间按当前帧的棋盘使用对应的紧凑特效快照；静止时为 NULL，查询 B 的实时表。 */
+static const unsigned char *g_fx_view = NULL;
 
 static void set_msg(const wchar_t *s)
 {
@@ -455,7 +458,18 @@ static void landing_bounce(int pct, int *dx, int *dy)
 
 static void gem_visual(cell_t p, gem_t marker, gem_t *base, fx_kind_t *fx, const wchar_t **glyph)
 {
-    int k = match_fx_kind(p);
+    int k = FX_NONE;
+    gem_t c = GEM_EMPTY;
+    if (g_fx_view != NULL) {
+        if (p.r >= 0 && p.r < BOARD_ROWS && p.c >= 0 && p.c < BOARD_COLS) {
+            unsigned char code = g_fx_view[p.r * BOARD_COLS + p.c];
+            k = code >> 4;
+            c = (gem_t)(code & 15);
+        }
+    } else {
+        k = match_fx_kind(p);
+        c = match_fx_color(p);
+    }
     *fx = (fx_kind_t)k;
     *base = marker;
 
@@ -466,10 +480,7 @@ static void gem_visual(cell_t p, gem_t marker, gem_t *base, fx_kind_t *fx, const
         *glyph = GEM_GLYPH[(marker >= 0 && marker < GEM_KIND_NUM) ? marker : GEM_EMPTY];
     }
 
-    if (k > FX_NONE) {
-        gem_t c = match_fx_color(p);
-        if (c >= GEM_R && c <= GEM_B) *base = c;   /* 特殊宝石保留原色 */
-    }
+    if (k > FX_NONE && c >= GEM_R && c <= GEM_B) *base = c;   /* 特殊宝石保留原色 */
 }
 
 static void draw_gold_glow(HDC hdc, int x, int y, int inset)
@@ -854,30 +865,49 @@ static void draw_current_board(HDC hdc)
 {
     int skip[BOARD_ROWS][BOARD_COLS];
     memset(skip, 0, sizeof skip);
+    g_fx_view = NULL;
 
     if (g_anim.kind == ANIM_NONE) {
         draw_board(hdc, &g_view, NULL, NULL, 0);
     } else if (g_anim.kind == ANIM_SWAP) {
+        g_fx_view = g_anim.before_swap_fx;
         int p = phase_percent(SWAP_MS);
         int e = ease100(p);
         int ax, ay, bx, by;
+        int horizontal = (g_anim.a.r == g_anim.b.r);
+        int arc = e * (100 - e) * 4 * 24 / 10000;
+        if ((horizontal && (g_anim.a.r == 0 || g_anim.a.r == BOARD_ROWS - 1))
+            || (!horizontal && (g_anim.a.c == 0 || g_anim.a.c == BOARD_COLS - 1)))
+            arc = arc * 3 / 4;                       /* 边缘格减小弧度，避免压到边框 */
         skip[g_anim.a.r][g_anim.a.c] = 1;
         skip[g_anim.b.r][g_anim.b.c] = 1;
         draw_board(hdc, &g_anim.before_swap, skip, NULL, 0);
 
         cell_to_xy(g_anim.a.r, g_anim.a.c, &ax, &ay);
         cell_to_xy(g_anim.b.r, g_anim.b.c, &bx, &by);
-        draw_gem_at(hdc, g_anim.b, g_anim.before_swap.grid[g_anim.a.r][g_anim.a.c],
-                    lerp_int(ax, bx, e), lerp_int(ay, by, e), 0, 0);
-        draw_gem_at(hdc, g_anim.a, g_anim.before_swap.grid[g_anim.b.r][g_anim.b.c],
-                    lerp_int(bx, ax, e), lerp_int(by, ay, e), 0, 0);
+        /* 两颗交换的宝石走方向相反的轻微弧线，不在中点完全重叠。
+           原来直线相向移动，后画的一颗会把先画的（尤其直线特效）整个遮住。 */
+        int adx = 0, ady = 0, bdx = 0, bdy = 0;
+        if (horizontal) {
+            ady = -arc;
+            bdy = arc;
+        } else {
+            adx = -arc;
+            bdx = arc;
+        }
+        draw_gem_at(hdc, g_anim.a, g_anim.before_swap.grid[g_anim.a.r][g_anim.a.c],
+                    lerp_int(ax, bx, e) + adx, lerp_int(ay, by, e) + ady, 0, 0);
+        draw_gem_at(hdc, g_anim.b, g_anim.before_swap.grid[g_anim.b.r][g_anim.b.c],
+                    lerp_int(bx, ax, e) + bdx, lerp_int(by, ay, e) + bdy, 0, 0);
     } else if (g_anim.kind == ANIM_CLEAR) {
         round_t *rd = &g_anim.tr.rounds[g_anim.round];
+        g_fx_view = rd->fx_before;
         int p = phase_percent(CLEAR_MS);
         draw_board(hdc, &rd->before, NULL, &rd->cleared, p);
         draw_clear_effects(hdc, rd, p);
     } else if (g_anim.kind == ANIM_FALL) {
         round_t *rd = &g_anim.tr.rounds[g_anim.round];
+        g_fx_view = rd->fx_after;
         int p = phase_percent(FALL_MS);
         int travel = (p <= 82) ? p * 100 / 82 : 100;
         int move_pct = travel * travel / 100;   /* 重力加速：越落越快 */
@@ -941,6 +971,7 @@ static void draw_current_board(HDC hdc)
 
         RestoreDC(hdc, saved_dc);
     }
+    g_fx_view = NULL;
 
     if (g_sel_r >= 0 && g_sel_c >= 0)
         draw_frame(hdc, g_sel_r, g_sel_c, RGB(94, 67, 158), 4, 1);
@@ -2373,10 +2404,13 @@ static void paint(HDC hdc)
 static void anim_stop(void)
 {
     memset(&g_anim, 0, sizeof g_anim);
+    g_fx_view = NULL;
     g_view = g.b;
 }
 
-static void anim_begin(cell_t a, cell_t b, const board_t *before, const turn_result_t *tr)
+static void anim_begin(cell_t a, cell_t b, const board_t *before,
+                       const unsigned char before_fx[MAX_CELLS],
+                       const turn_result_t *tr)
 {
     anim_stop();
     if (!tr->valid || tr->round_count <= 0) {
@@ -2386,6 +2420,7 @@ static void anim_begin(cell_t a, cell_t b, const board_t *before, const turn_res
 
     g_anim.tr = *tr;
     g_anim.before_swap = *before;
+    memcpy(g_anim.before_swap_fx, before_fx, sizeof g_anim.before_swap_fx);
     g_anim.a = a;
     g_anim.b = b;
     g_anim.round = 0;
@@ -2907,6 +2942,7 @@ static void on_click(int x, int y)
 {
     int r, c;
     board_t before;
+    unsigned char before_fx[MAX_CELLS];
 
     if (g_settings_open) {
         int id = hit_settings_item(x, y);
@@ -3015,6 +3051,7 @@ static void on_click(int x, int y)
         }
 
         board_clone(&g.b, &before);
+        match_fx_snapshot_codes(&g.b, before_fx);
         if (!controller_attempt_swap(&g, a, b, &tr)) {
             g_sel_r = g_sel_c = -1;
             g_view = g.b;
@@ -3033,7 +3070,7 @@ static void on_click(int x, int y)
         if (tr.status == STATUS_WIN) MessageBeep(MB_ICONASTERISK);
         else if (tr.status == STATUS_LOSE) MessageBeep(MB_ICONHAND);
         else if (tr.score_gained > 0) MessageBeep(MB_OK);
-        anim_begin(a, b, &before, &tr);
+        anim_begin(a, b, &before, before_fx, &tr);
     }
 }
 
