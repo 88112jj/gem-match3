@@ -10,7 +10,7 @@
 #pragma comment(lib, "msimg32.lib")
 
 /* ============================================================
-   ui_win32.c —— D 模块 v1.6.3
+   ui_win32.c —— D 模块 v1.6.1
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    关卡图：读 levelmap 节点/解锁 + profile 最佳星数
    商店：读 shop 的静态商品表，购买成功写 profile 存档
@@ -116,11 +116,14 @@ static HBITMAP g_play_bg_bmp = NULL;   /* 新版 8×8 对局主界面底图 */
 static HBITMAP g_play_badge_bmp[3] = { NULL, NULL, NULL };  /* 1/2/3 位库存角标 */
 static HBITMAP g_title_digits_bmp = NULL;  /* 标题数字 0–9 的预乘 BGRA 高清贴图 */
 static HBITMAP g_special_bmp[2] = { NULL, NULL };  /* 彩虹、炸弹：截图里的艺术字图 */
+static HBITMAP g_bomb_color_bmp[GEM_NORMAL_COUNT] = { NULL }; /* 炸弹星色按原底色：红/绿/黄/紫/蓝 */
 static HBITMAP g_settings_dialog_skin_bmp = NULL; /* 参考图版设置弹窗（预乘透明 BGRA） */
 static HBITMAP g_win_skin_bmp[3][3]; /* [本次星级-1][最佳星级-1]：1–3 星过关图（预乘透明 BGRA） */
 static HBITMAP g_rules_page_bmp = NULL; /* 新版玩法说明整页界面（含补图与关闭按钮） */
 static HBITMAP g_welcome_popup_bmp = NULL; /* 启动欢迎弹窗（预乘透明 BGRA） */
 static HBITMAP g_lose_skin_bmp = NULL;     /* 新版挑战失败结算弹窗（预乘透明 BGRA） */
+static HBITMAP g_all_clear_button_bmp = NULL; /* 最后一关的新金色“全部关卡通关！”按钮 */
+static HBITMAP g_all_clear_bmp = NULL;     /* 提供的 3 星完整通关结算插画（原图自带保存提示） */
 static HBITMAP g_shop_bg_bmp = NULL;
 static HBITMAP g_shop_detail_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
 static HBITMAP g_shop_detail_disabled_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
@@ -686,6 +689,16 @@ static void draw_special_sprite(HDC hdc, int which, int x, int y, int size)
     SelectObject(g_sprite_dc, old);
 }
 
+static void draw_special_bitmap(HDC hdc, HBITMAP bmp, int x, int y, int size)
+{
+    HGDIOBJ old;
+    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    if (!g_sprite_dc || !bmp) return;
+    old = SelectObject(g_sprite_dc, bmp);
+    AlphaBlend(hdc, x, y, size, size, g_sprite_dc, 0, 0, 111, 111, blend);
+    SelectObject(g_sprite_dc, old);
+}
+
 static void draw_gem_at(HDC hdc, cell_t pos, gem_t marker, int x, int y,
                         int shrink, int force_glow)
 {
@@ -708,7 +721,10 @@ static void draw_gem_at(HDC hdc, cell_t pos, gem_t marker, int x, int y,
         has_sprite = 1;
         custom_fx = 1;
     } else if (bomb_fx && g_special_bmp[1] && g_sprite_dc) {
-        draw_special_sprite(hdc, 1, x + shrink,
+        HBITMAP bombArt = g_special_bmp[1];
+        if (fx == FX_BOMB && base >= GEM_R && base <= GEM_B && g_bomb_color_bmp[base - GEM_R])
+            bombArt = g_bomb_color_bmp[base - GEM_R];
+        draw_special_bitmap(hdc, bombArt, x + shrink,
                             y + (CELL_H - CELL_W) / 2 + shrink,
                             CELL_W - 2 * shrink);
         has_sprite = 1;
@@ -1223,12 +1239,12 @@ static void paint_map(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.6.3", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+    draw_text(hdc, L"v1.6.1", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
               RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
 /* ============================================================
-   商店页（v1.6.3）
+   商店页（v1.6.1）
    商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
    界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
    ============================================================ */
@@ -1421,6 +1437,9 @@ static HBITMAP win_skin_for_result(void)
     if (stars < 1 || stars > META_MAX_STARS) return NULL;
     best = g_profile.levels[g.level].best_stars;
     if (best < stars || best > META_MAX_STARS) return NULL;
+    if ((g.level + 1 >= g_level_node_count || g.level + 1 >= LEVELMAP_NODE_COUNT)
+        && stars == 3 && best == 3 && g_all_clear_bmp)
+        return g_all_clear_bmp;
     return g_win_skin_bmp[stars - 1][best - 1];
 }
 
@@ -1867,7 +1886,7 @@ static void paint_shop(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    draw_text(hdc, L"v1.6.3", WIN_W - 110, WIN_H - 30, 70, 20,
+    draw_text(hdc, L"v1.6.1", WIN_W - 110, WIN_H - 30, 70, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
@@ -1972,7 +1991,7 @@ static void paint_rules(HDC hdc)
                   84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    draw_text(hdc, L"v1.6.3", WIN_W - 100, WIN_H - 30, 60, 20,
+    draw_text(hdc, L"v1.6.1", WIN_W - 100, WIN_H - 30, 60, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -2309,7 +2328,7 @@ static void paint(HDC hdc)
         }
     }
 
-    draw_text(hdc, L"v1.6.3", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v1.6.1", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
     }
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
@@ -2322,29 +2341,39 @@ static void paint(HDC hdc)
             AlphaBlend(hdc, DIALOG_SKIN_X, DIALOG_SKIN_Y, DIALOG_SKIN_W, DIALOG_SKIN_H,
                        g_sprite_dc, 0, 0, 1470, 1110, skin_blend);
             SelectObject(g_sprite_dc, oldSkin);
-            if (!result_can_go_next()) {
+            if (!result_can_go_next() && winSkin != g_all_clear_bmp) {
                 /* 旧版“下一关”位置：最后一关没有下一关，用暖金通关徽章覆盖。
                    位置按 1470×1110 的插画等比换算到 980×740 逻辑坐标。 */
-                const int bx = 326, by = 420, bw = 298, bh = 88;
-                HBRUSH rim = CreateSolidBrush(RGB(214, 150, 58));
-                HBRUSH fill = CreateSolidBrush(RGB(255, 216, 113));
-                HBRUSH gloss = CreateSolidBrush(RGB(255, 238, 173));
-                HGDIOBJ oldBrush = SelectObject(hdc, rim);
-                HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
-                RoundRect(hdc, bx, by, bx + bw, by + bh, 38, 38);
-                SelectObject(hdc, fill);
-                RoundRect(hdc, bx + 3, by + 3, bx + bw - 3, by + bh - 3, 32, 32);
-                SelectObject(hdc, gloss);
-                RoundRect(hdc, bx + 18, by + 8, bx + bw - 18, by + 19, 12, 12);
-                SelectObject(hdc, oldPen);
-                SelectObject(hdc, oldBrush);
-                DeleteObject(gloss);
-                DeleteObject(fill);
-                DeleteObject(rim);
-                draw_text(hdc, (g.level + 1 >= g_level_node_count || g.level + 1 >= LEVELMAP_NODE_COUNT)
-                               ? L"全部关卡通关！" : L"关卡通关！",
-                          bx, by + 2, bw, bh, g_fNotice, RGB(111, 62, 18),
-                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                int is_final_level = g.level + 1 >= g_level_node_count
+                                     || g.level + 1 >= LEVELMAP_NODE_COUNT;
+                if (is_final_level && g_all_clear_button_bmp
+                    && !(g_last_stars == 3 && g_profile.levels[g.level].best_stars == 3)) {
+                    /* 原胜利插画已正确烘焙本次星级/最佳成绩/奖励；只把最后一关
+                       原先占位的绿色“下一关”盖成新金色“全部关卡通关！”按钮。 */
+                    HGDIOBJ oldBadge = SelectObject(g_sprite_dc, g_all_clear_button_bmp);
+                    AlphaBlend(hdc, 321, 423, 304, 84, g_sprite_dc, 0, 0, 1200, 336, skin_blend);
+                    SelectObject(g_sprite_dc, oldBadge);
+                } else {
+                    const int bx = 326, by = 420, bw = 298, bh = 88;
+                    HBRUSH rim = CreateSolidBrush(RGB(214, 150, 58));
+                    HBRUSH fill = CreateSolidBrush(RGB(255, 216, 113));
+                    HBRUSH gloss = CreateSolidBrush(RGB(255, 238, 173));
+                    HGDIOBJ oldBrush = SelectObject(hdc, rim);
+                    HGDIOBJ oldPen = SelectObject(hdc, GetStockObject(NULL_PEN));
+                    RoundRect(hdc, bx, by, bx + bw, by + bh, 38, 38);
+                    SelectObject(hdc, fill);
+                    RoundRect(hdc, bx + 3, by + 3, bx + bw - 3, by + bh - 3, 32, 32);
+                    SelectObject(hdc, gloss);
+                    RoundRect(hdc, bx + 18, by + 8, bx + bw - 18, by + 19, 12, 12);
+                    SelectObject(hdc, oldPen);
+                    SelectObject(hdc, oldBrush);
+                    DeleteObject(gloss);
+                    DeleteObject(fill);
+                    DeleteObject(rim);
+                    draw_text(hdc, is_final_level ? L"全部关卡通关！" : L"关卡通关！",
+                              bx, by + 2, bw, bh, g_fNotice, RGB(111, 62, 18),
+                              DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
             }
             return;
         }
@@ -3346,6 +3375,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_rules_page_bmp = load_play_badge("assets\\rules_panel.bgra", 1470, 1110);
         g_welcome_popup_bmp = load_play_badge("assets\\welcome_popup.bgra", 1470, 1110);
         g_lose_skin_bmp = load_play_badge("assets\\lose_skin.bgra", 1470, 1110);
+        g_all_clear_button_bmp = load_play_badge("assets\\all_clear_button.bgra", 1200, 336);
+        g_all_clear_bmp = load_play_badge("assets\\win_all_clear.bgra", 1470, 1110);
         for (int s = 1; s <= 3; ++s) {
             for (int b = s; b <= 3; ++b) {
                 char skin_file[64];
@@ -3356,6 +3387,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g_title_digits_bmp = load_play_badge("assets\\title_digits.bgra", 420, 54);
         g_special_bmp[0] = load_play_badge("assets\\special_rainbow.bgra", 111, 111);
         g_special_bmp[1] = load_play_badge("assets\\special_bomb.bgra", 111, 111);
+        {
+            static const char *bomb_file[GEM_NORMAL_COUNT] = {
+                "assets\\special_bomb_r.bgra", "assets\\special_bomb_g.bgra",
+                "assets\\special_bomb_y.bgra", "assets\\special_bomb_p.bgra",
+                "assets\\special_bomb_b.bgra"
+            };
+            for (int i = 0; i < GEM_NORMAL_COUNT; ++i)
+                g_bomb_color_bmp[i] = load_play_badge(bomb_file[i], 111, 111);
+        }
         {
             static const char *badge_file[3] = {
                 "assets\\play_badge_1.bgra", "assets\\play_badge_2.bgra",
@@ -3573,6 +3613,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             DeleteObject(g_lose_skin_bmp);
             g_lose_skin_bmp = NULL;
         }
+        if (g_all_clear_button_bmp) {
+            DeleteObject(g_all_clear_button_bmp);
+            g_all_clear_button_bmp = NULL;
+        }
+        if (g_all_clear_bmp) {
+            DeleteObject(g_all_clear_bmp);
+            g_all_clear_bmp = NULL;
+        }
         for (int s = 0; s < 3; ++s) {
             for (int b = 0; b < 3; ++b) {
                 if (g_win_skin_bmp[s][b]) {
@@ -3585,6 +3633,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_special_bmp[i]) {
                 DeleteObject(g_special_bmp[i]);
                 g_special_bmp[i] = NULL;
+            }
+        }
+        for (int i = 0; i < GEM_NORMAL_COUNT; ++i) {
+            if (g_bomb_color_bmp[i]) {
+                DeleteObject(g_bomb_color_bmp[i]);
+                g_bomb_color_bmp[i] = NULL;
             }
         }
         if (g_sprite_dc) {
@@ -3665,7 +3719,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6.3",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6.1",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
