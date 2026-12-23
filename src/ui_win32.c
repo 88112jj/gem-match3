@@ -10,7 +10,7 @@
 #pragma comment(lib, "msimg32.lib")
 
 /* ============================================================
-   ui_win32.c —— D 模块 v1.5.1
+   ui_win32.c —— D 模块 v1.6
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    关卡图：读 levelmap 节点/解锁 + profile 最佳星数
    商店：读 shop 的静态商品表，购买成功写 profile 存档
@@ -118,6 +118,7 @@ static HBITMAP g_special_bmp[2] = { NULL, NULL };  /* 彩虹、炸弹：截图�
 static HBITMAP g_settings_dialog_skin_bmp = NULL; /* 参考图版设置弹窗（预乘透明 BGRA） */
 static HBITMAP g_win_skin_bmp[3][3]; /* [本次星级-1][最佳星级-1]：1–3 星过关图（预乘透明 BGRA） */
 static HBITMAP g_rules_page_bmp = NULL; /* 新版玩法说明整页界面（含补图与关闭按钮） */
+static HBITMAP g_welcome_popup_bmp = NULL; /* 启动欢迎弹窗（预乘透明 BGRA） */
 static HBITMAP g_shop_bg_bmp = NULL;
 static HBITMAP g_shop_detail_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
 static HBITMAP g_shop_detail_disabled_bmp[SHOP_ITEM_KINDS] = { NULL, NULL, NULL };
@@ -149,6 +150,7 @@ static int g_settings_open = 0;   /* 对局主界面右上角齿轮打开的设�
 static int g_hover_play_btn = 0;  /* 0 无，1 撤销，2 提示，3 商店，4 设置 */
 static int g_hover_item = -1;      /* 对局库存道具的悬停项：0 提示券，1 锤子，2 洗牌券 */
 static int g_item_mode = 0;        /* 0 普通操作；1 锤子已选中，等待点一颗普通宝石 */
+static int g_start_popup = 0;      /* 启动时叠在当前界面上的欢迎弹窗 */
 static int g_hover_settings_item = -1;
 static int g_hover_result_next = 0; /* 结算弹窗“下一关”按钮悬停 */
 static int g_hover_result_retry = 0; /* 结算弹窗“再玩一次”按钮悬停 */
@@ -1219,12 +1221,12 @@ static void paint_map(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.5.1", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+    draw_text(hdc, L"v1.6", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
               RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
 /* ============================================================
-   商店页（v1.5.1）
+   商店页（v1.6）
    商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
    界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
    ============================================================ */
@@ -1350,6 +1352,12 @@ static int hit_play_shop_button(int x, int y)
 static int hit_play_settings_button(int x, int y)
 {
     return x >= 890 && x < 967 && y >= 20 && y < 94;
+}
+
+/* 启动欢迎弹窗中的“确定”按钮（按等比缩放后的位置换算成逻辑坐标）。 */
+static int hit_welcome_ok(int x, int y)
+{
+    return x >= 325 && x < 650 && y >= 468 && y < 596;
 }
 
 /* 设置浮层：玩法 / 重开 / 保存 / 读取 / 返回地图 / 关闭 */
@@ -1834,7 +1842,7 @@ static void paint_shop(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    draw_text(hdc, L"v1.5.1", WIN_W - 110, WIN_H - 30, 70, 20,
+    draw_text(hdc, L"v1.6", WIN_W - 110, WIN_H - 30, 70, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
@@ -1939,7 +1947,7 @@ static void paint_rules(HDC hdc)
                   84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    draw_text(hdc, L"v1.5.1", WIN_W - 100, WIN_H - 30, 60, 20,
+    draw_text(hdc, L"v1.6", WIN_W - 100, WIN_H - 30, 60, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -2142,6 +2150,17 @@ static void paint_play_redesign(HDC hdc)
     }
 }
 
+/* 启动欢迎弹窗：背景压暗，保留当前界面（首次启动是地图，有存档时是续上的对局）。 */
+static void paint_welcome_popup(HDC hdc)
+{
+    if (!g_welcome_popup_bmp || !g_sprite_dc) return;
+    fill_rect_alpha(hdc, 0, 0, WIN_W, WIN_H, RGB(28, 24, 44), 150);
+    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    HGDIOBJ oldBmp = SelectObject(g_sprite_dc, g_welcome_popup_bmp);
+    AlphaBlend(hdc, 0, 0, WIN_W, WIN_H, g_sprite_dc, 0, 0, 1470, 1110, blend);
+    SelectObject(g_sprite_dc, oldBmp);
+}
+
 static void paint(HDC hdc)
 {
     wchar_t buf[160];
@@ -2265,7 +2284,7 @@ static void paint(HDC hdc)
         }
     }
 
-    draw_text(hdc, L"v1.5.1", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v1.6", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
     }
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
@@ -2867,6 +2886,7 @@ static void on_key(WPARAM key);
 
 static void on_mouse_move(int x, int y)
 {
+    if (g_start_popup) return;             /* 欢迎弹窗是模态，不触发底下的悬停 */
     int old_level = g_hover_level;
     int old_entry = g_hover_shop_entry;
     int old_rules = g_hover_rules_btn;
@@ -3077,6 +3097,11 @@ static void on_click(int x, int y)
 static void on_key(WPARAM key)
 {
     settle_if_finished();
+    if (g_start_popup) {
+        if (key == VK_RETURN || key == VK_SPACE || key == VK_ESCAPE)
+            g_start_popup = 0;
+        return;
+    }
     if (g_shop_success >= 0) {
         if (key == VK_RETURN || key == VK_SPACE || key == VK_ESCAPE) g_shop_success = -1;
         return;
@@ -3242,6 +3267,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                                             0, 0, LR_LOADFROMFILE);
         g_settings_dialog_skin_bmp = load_play_badge("assets\\settings_dialog_skin.bgra", 1470, 1110);
         g_rules_page_bmp = load_play_badge("assets\\rules_panel.bgra", 1470, 1110);
+        g_welcome_popup_bmp = load_play_badge("assets\\welcome_popup.bgra", 1470, 1110);
         for (int s = 1; s <= 3; ++s) {
             for (int b = s; b <= 3; ++b) {
                 char skin_file[64];
@@ -3319,6 +3345,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         /* 上次有完整的一份“对局文本 + 棋盘快照”时直接续上；Esc 随时回关卡图。 */
         if (load_run())
             set_msg(L"已续上上次对局，Esc 回地图");
+        g_start_popup = (g_welcome_popup_bmp != NULL);
         SetTimer(hwnd, TIMER_ANIM, 16, NULL);   /* 常开：拖动箭头和炸弹金光需要持续重绘 */
         return 0;
     }
@@ -3333,7 +3360,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         int x = MulDiv((short)LOWORD(lp), WIN_W, g_out_w);
         int y = MulDiv((short)HIWORD(lp), WIN_H, g_out_h);
-        if (g_screen == SCR_MAP)
+        if (g_start_popup) {
+            if (hit_welcome_ok(x, y)) g_start_popup = 0;
+        } else if (g_screen == SCR_MAP)
             on_map_click(x, y);
         else if (g_screen == SCR_SHOP)
             on_shop_click(x, y);
@@ -3375,6 +3404,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowExtEx(mem, WIN_W, WIN_H, NULL);
         SetViewportExtEx(mem, g_out_w, g_out_h, NULL);
         paint(mem);
+        if (g_start_popup) paint_welcome_popup(mem);
         SetMapMode(mem, MM_TEXT);
         BitBlt(hdc, 0, 0, g_out_w, g_out_h, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
@@ -3456,6 +3486,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (g_rules_page_bmp) {
             DeleteObject(g_rules_page_bmp);
             g_rules_page_bmp = NULL;
+        }
+        if (g_welcome_popup_bmp) {
+            DeleteObject(g_welcome_popup_bmp);
+            g_welcome_popup_bmp = NULL;
         }
         for (int s = 0; s < 3; ++s) {
             for (int b = 0; b < 3; ++b) {
@@ -3546,7 +3580,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.5.1",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
