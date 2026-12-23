@@ -1211,8 +1211,8 @@ static int hit_map_rules_button(int x, int y)
 
 static int hit_rules_back_button(int x, int y)
 {
-    /* 右上角金色圆形 X（按 1470×1110 的缩放后位置换算成逻辑坐标）。 */
-    return x >= 879 && x < 964 && y >= 31 && y < 106;
+    /* 玩法说明按原图比例居中适配窗口：右上角金色圆形 X 换算成逻辑坐标。 */
+    return x >= 803 && x < 888 && y >= 31 && y < 106;
 }
 
 static int hit_shop_back_button(int x, int y)
@@ -1823,7 +1823,7 @@ static void paint_rules(HDC hdc)
             HPEN ring = CreatePen(PS_SOLID, 3, RGB(255, 242, 177));
             HGDIOBJ oldPen = SelectObject(hdc, ring);
             HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            Ellipse(hdc, 878, 29, 965, 107);
+            Ellipse(hdc, 802, 29, 889, 107);
             SelectObject(hdc, oldBrush);
             SelectObject(hdc, oldPen);
             DeleteObject(ring);
