@@ -10,7 +10,7 @@
 #pragma comment(lib, "msimg32.lib")
 
 /* ============================================================
-   ui_win32.c —— D 模块 v1.6.1
+   ui_win32.c —— D 模块 v1.6.2
    Win32 GDI：8x8 棋盘 + 鼠标交换 + HUD + 撤销/提示/重开
    关卡图：读 levelmap 节点/解锁 + profile 最佳星数
    商店：读 shop 的静态商品表，购买成功写 profile 存档
@@ -1221,12 +1221,12 @@ static void paint_map(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         DeleteObject(tip);
     }
-    draw_text(hdc, L"v1.6.1", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
+    draw_text(hdc, L"v1.6.2", WIN_W - 205, WIN_H - 22, 180, 18, g_fSmall,
               RGB(150, 140, 96), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
 /* ============================================================
-   商店页（v1.6.1）
+   商店页（v1.6.2）
    商品信息全部来自 shop.h 的 SHOP_ITEMS[] 和 shop_can_buy()；
    界面只负责排版、点击和购买成功后的存档。商品表加项后本循环自动绘制。
    ============================================================ */
@@ -1843,7 +1843,7 @@ static void paint_shop(HDC hdc)
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    draw_text(hdc, L"v1.6.1", WIN_W - 110, WIN_H - 30, 70, 20,
+    draw_text(hdc, L"v1.6.2", WIN_W - 110, WIN_H - 30, 70, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     if (g_shop_confirm >= 0) draw_shop_confirm(hdc);
@@ -1948,7 +1948,7 @@ static void paint_rules(HDC hdc)
                   84, 594, WIN_W - 168, 48, g_fSmall, RGB(103, 91, 121),
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
-    draw_text(hdc, L"v1.6.1", WIN_W - 100, WIN_H - 30, 60, 20,
+    draw_text(hdc, L"v1.6.2", WIN_W - 100, WIN_H - 30, 60, 20,
               g_fSmall, RGB(150, 140, 100), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 }
 
@@ -2285,7 +2285,7 @@ static void paint(HDC hdc)
         }
     }
 
-    draw_text(hdc, L"v1.6.1", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
+    draw_text(hdc, L"v1.6.2", BOARD_X, WIN_H - 26, 240, 20, g_fSmall, RGB(152, 140, 112), DT_LEFT | DT_VCENTER);
     }
 
     if (g.state == ST_OVER && g_anim.kind == ANIM_NONE) {
@@ -3610,7 +3610,7 @@ int WINAPI ui_run(void)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
 
-    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6.1",
+    HWND hwnd = CreateWindowW(L"GemMatch3Wnd", L"宝石消消乐 v1.6.2",
                               style, CW_USEDEFAULT, CW_USEDEFAULT,
                               rc.right - rc.left, rc.bottom - rc.top, NULL, NULL,
                               wc.hInstance, NULL);
