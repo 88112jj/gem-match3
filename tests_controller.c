@@ -390,6 +390,81 @@ static void test_minimum_testset_extra(void)
     }
 }
 
+static void test_special_special_swap(void)
+{
+    printf("== 24. 双特效互换：元数据随宝石走 + 可触发 + 撤销还原 =====\n");
+    {
+        /* 复现：第 5 行 3 列是红色横特效，5 行 4 列是黄色竖特效。
+           互换后黄色竖特效到 (5,3)，与 (6,3)(7,3) 的黄宝石成竖三。 */
+        board_t init; match_result_t pre;
+        quiet_board(&init);
+        init.grid[5][3] = GEM_ROW;
+        init.grid[5][4] = GEM_COL;
+        init.grid[6][3] = GEM_Y;
+        init.grid[7][3] = GEM_Y;
+
+        static game_t g; static turn_result_t tr;
+        game_new_with_board(&g, 9, 17u, &init);   /* 注意：game_new 会 match_reset 清 FX 表 */
+        {
+            match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
+            memset(fx, 0, sizeof fx);
+            fx[5][3].kind = FX_ROW; fx[5][3].color = GEM_R;
+            fx[5][4].kind = FX_COL; fx[5][4].color = GEM_Y;
+            CHECK(match_fx_restore(&g.b, fx) == 1, "构造：红横特效 + 黄竖特效的旁路表");
+        }
+        match_scan(&g.b, &pre);
+        CHECK(pre.cells.count == 0, "互换前盘面没有现成三连");
+        CHECK(match_fx_kind((cell_t){5,3}) == FX_ROW && match_fx_color((cell_t){5,3}) == GEM_R &&
+              match_fx_kind((cell_t){5,4}) == FX_COL && match_fx_color((cell_t){5,4}) == GEM_Y,
+              "互换前：两格的特效种类和底色正确");
+        board_t before = g.b;
+        int moves0 = g.moves_left;
+
+        int ok = controller_attempt_swap(&g, (cell_t){5,3}, (cell_t){5,4}, &tr);
+        CHECK(ok == 1 && tr.valid == 1, "双特效互换：黄竖移到 (5,3) 与两颗黄宝石成竖三 → 有效");
+        CHECK(tr.round_count >= 1 && tr.score_gained > 0, "双特效互换触发消除并得分");
+        CHECK(g.moves_left == moves0 - 1, "有效的双特效互换扣一步");
+        CHECK(g.state == ST_WAIT || g.state == ST_OVER, "双特效互换后状态合法");
+
+        if (g.state == ST_WAIT) {
+            CHECK(controller_undo(&g) == 1, "双特效互换后可以撤销");
+            CHECK(same_board(&g.b, &before), "撤销后棋盘回到互换前");
+            CHECK(match_fx_kind((cell_t){5,3}) == FX_ROW && match_fx_color((cell_t){5,3}) == GEM_R &&
+                  match_fx_kind((cell_t){5,4}) == FX_COL && match_fx_color((cell_t){5,4}) == GEM_Y,
+                  "撤销后两格特效的种类、底色也回到原位（undo 快照含 FX 表）");
+        } else {
+            printf("  NOTE  双特效互换直接过关，跳过撤销断言\n");
+        }
+    }
+    {
+        /* 无效的双特效互换：换回后两格的种类/底色不能被 match_sync 弄错 */
+        board_t init; match_result_t pre;
+        quiet_board(&init);
+        init.grid[5][3] = GEM_ROW;
+        init.grid[5][4] = GEM_COL;
+        init.grid[6][3] = GEM_G;
+        init.grid[7][3] = GEM_P;
+        static game_t g; static turn_result_t tr;
+        game_new_with_board(&g, 9, 23u, &init);
+        {
+            match_fx_entry_t fx[BOARD_ROWS][BOARD_COLS];
+            memset(fx, 0, sizeof fx);
+            fx[5][3].kind = FX_ROW; fx[5][3].color = GEM_R;
+            fx[5][4].kind = FX_COL; fx[5][4].color = GEM_Y;
+            CHECK(match_fx_restore(&g.b, fx) == 1, "构造无效互换：红横特效 + 黄竖特效");
+        }
+        match_scan(&g.b, &pre);
+        CHECK(pre.cells.count == 0, "无效互换摆盘本身没有三连");
+        int ok = controller_attempt_swap(&g, (cell_t){5,3}, (cell_t){5,4}, &tr);
+        CHECK(ok == 0, "互换后没有匹配：判为无效");
+        CHECK(g.b.grid[5][3] == GEM_ROW && g.b.grid[5][4] == GEM_COL, "无效互换：grid 恢复原样");
+        CHECK(match_fx_kind((cell_t){5,3}) == FX_ROW && match_fx_color((cell_t){5,3}) == GEM_R &&
+              match_fx_kind((cell_t){5,4}) == FX_COL && match_fx_color((cell_t){5,4}) == GEM_Y,
+              "无效互换退回后：两格特效的种类/底色没有错位");
+        CHECK(g.state == ST_WAIT && tr.valid == 0, "无效互换回到 WAIT、valid=0");
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);   /* 断言中断时不丢输出 */
@@ -885,6 +960,7 @@ int main(void)
 
     test_use_limits();
     test_minimum_testset_extra();
+    test_special_special_swap();
     test_fx_save_roundtrip();
     test_animation_fx_snapshots();
 
