@@ -191,6 +191,69 @@ static void test_use_limits(void)
     CHECK(g.undo_left == 3 && g.hint_left == 3, "新开一局：次数再次重置为 3");
 }
 
+static void test_minimum_testset_extra(void)
+{
+    printf("== 23. 最低测试集补强：交叉去重 / 末行末列边界 ====\n");
+    {
+        /* 横三点 (3,1)-(3,3) 与竖三点 (2,2)-(4,2) 交叉，中心是 (3,2) */
+        board_t b; match_result_t scan;
+        quiet_board(&b); match_reset();
+        for (int c = 1; c <= 3; ++c) b.grid[3][c] = GEM_R;
+        b.grid[3][4] = GEM_G;
+        for (int r = 2; r <= 4; ++r) b.grid[r][2] = GEM_R;
+        b.grid[1][2] = GEM_G; b.grid[5][2] = GEM_G;
+        match_scan(&b, &scan);
+        int center_id = 3 * BOARD_COLS + 2;
+        CHECK(scan.crossed >= 1, "横三与竖三形成交叉（最低测试集）");
+        CHECK((scan.row_bits & (1ULL << center_id)) != 0 &&
+              (scan.col_bits & (1ULL << center_id)) != 0,
+              "交叉中心同时属于横段和竖段");
+        CHECK(scan.cells.count == 5, "交叉匹配去重：横3 ∪ 竖3 = 5 格（中心只算一次）");
+        int hits = 0;
+        for (int i = 0; i < scan.cells.count; ++i)
+            if (scan.cells.cells[i].r == 3 && scan.cells.cells[i].c == 2) hits++;
+        CHECK(hits == 1, "交叉中心在 cells[] 中只出现一次");
+    }
+    {
+        /* 最后一行：交换 (7,1)<->(6,1)，让第 7 行变成 R R R */
+        board_t init; match_result_t pre; static game_t g; static turn_result_t tr;
+        quiet_board(&init);
+        init.grid[7][0] = GEM_R; init.grid[7][1] = GEM_G;
+        init.grid[7][2] = GEM_R; init.grid[6][1] = GEM_R;
+        match_reset(); match_scan(&init, &pre);
+        CHECK(pre.cells.count == 0, "末行测试摆盘本身没有三连");
+        game_new_with_board(&g, 9, 5u, &init);
+        int moves0 = g.moves_left;
+        int ok = controller_attempt_swap(&g, (cell_t){7,1}, (cell_t){6,1}, &tr);
+        CHECK(ok == 1, "最后一行上的相邻交换有效、不越界");
+        CHECK(g.moves_left == moves0 - 1, "最后一行交换正常扣一步");
+        int empty = 0;
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                if (g.b.grid[r][c] == GEM_EMPTY) empty++;
+        CHECK(empty == 0, "最后一行交换结算后棋盘已补满");
+    }
+    {
+        /* 最后一列：交换 (3,7)<->(3,6)，让第 7 列上方三格变成 R R R */
+        board_t init; match_result_t pre; static game_t g; static turn_result_t tr;
+        quiet_board(&init);
+        init.grid[1][7] = GEM_R; init.grid[2][7] = GEM_R;
+        init.grid[3][7] = GEM_G; init.grid[3][6] = GEM_R;
+        match_reset(); match_scan(&init, &pre);
+        CHECK(pre.cells.count == 0, "末列测试摆盘本身没有三连");
+        game_new_with_board(&g, 9, 5u, &init);
+        int moves0 = g.moves_left;
+        int ok = controller_attempt_swap(&g, (cell_t){3,7}, (cell_t){3,6}, &tr);
+        CHECK(ok == 1, "最后一列上的相邻交换有效、不越界");
+        CHECK(g.moves_left == moves0 - 1, "最后一列交换正常扣一步");
+        int empty = 0;
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                if (g.b.grid[r][c] == GEM_EMPTY) empty++;
+        CHECK(empty == 0, "最后一列交换结算后棋盘已补满");
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);   /* 断言中断时不丢输出 */
@@ -685,6 +748,7 @@ int main(void)
     test_item_apis();
 
     test_use_limits();
+    test_minimum_testset_extra();
 
     printf("\n%s（失败 %d 项）\n", fails ? ">>> 有用例失败" : ">>> 全部通过", fails);
     return fails ? 1 : 0;
