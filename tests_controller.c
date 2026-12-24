@@ -95,7 +95,7 @@ static void test_item_apis(void)
 
     printf("== 21. 道具：洗牌券 controller_use_shuffle ====\n");
     {
-        int ok_count = 0, bad = 0;
+        int ok_count = 0, bad = 0, min_changed = MAX_CELLS + 1, sum_changed = 0;
         for (unsigned seed = 1; seed <= 30; ++seed) {
             static game_t g; game_new(&g, 9, seed * 7919u + 13u);
             board_t before = g.b;
@@ -114,9 +114,19 @@ static void test_item_apis(void)
                 if ((int)g.b.grid[r][c] >= 1 && (int)g.b.grid[r][c] <= 5) ca[(int)g.b.grid[r][c]]++;
             }
             if (memcmp(cb, ca, sizeof cb) != 0) bad++;
+
+            int changed = 0;
+            for (int r = 0; r < BOARD_ROWS; ++r)
+                for (int c = 0; c < BOARD_COLS; ++c)
+                    if (before.grid[r][c] != g.b.grid[r][c]) ++changed;
+            if (changed < 2) bad++;   /* 同色互换 / 没有变化的结果不能算成功 */
+            if (changed < min_changed) min_changed = changed;
+            sum_changed += changed;
         }
         CHECK(ok_count == 30, "30 个随机开局都能用洗牌券重排成功");
         CHECK(bad == 0, "洗牌后：无三连、有可行步、不扣步、不改分、各色数量不变");
+        CHECK(min_changed >= 2, "成功洗牌后至少有 2 个位置的宝石发生变化（30/30）");
+        printf("  INFO  30 次成功洗牌：变化位置最少 %d 格，平均 %d 格\n", min_changed, sum_changed / 30);
         CHECK(controller_use_shuffle(0) == 0, "空指针安全");
 
         static game_t gx; game_new(&gx, 0, 3u); gx.state = ST_OVER;

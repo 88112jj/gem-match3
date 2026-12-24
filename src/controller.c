@@ -447,10 +447,11 @@ int controller_use_hammer(game_t *g, cell_t p, turn_result_t *out)
    道具效果 ② 洗牌券：把普通宝石重排成“无三连、有可行步”的盘面
    ------------------------------------------------------------
    注意不能用 A 的 board_shuffle()：它开头 if (board_has_move(b)) return;
-   是给死局自动重排用的。这里自己随机交换：
-     · 只换普通宝石；特效宝石的位置不动（s_fx 旁路表按坐标存，不能乱）
-     · 每次随机交换后 match_scan：出现三连就换回
-     · 直到 scan 为空且 board_has_move 为真 → 成功
+   是给死局自动重排用的。这里做真正洗牌（Fisher–Yates）：
+     · 收集全部普通宝石的颜色，整盘随机重排后再写回这些普通格；
+       特效宝石不参加、位置不动（s_fx 旁路表按坐标存，不能乱）
+     · 拒绝同色互换 / 没变化的排列（与洗牌前至少 2 个位置不同）
+     · match_scan 无三连 且 board_has_move 为真 → 才算成功
    用 g->seed 做随机序列；成功后的种子保留，失败则恢复原种子。
    ============================================================ */
 static unsigned item_shuffle_next(unsigned *s)
@@ -463,30 +464,62 @@ int controller_use_shuffle(game_t *g)
 {
     if (g == 0 || g->state != ST_WAIT) return 0;
 
+    board_t orig = g->b;
     unsigned saved_seed = g->seed;
-    const unsigned cells = (unsigned)(BOARD_ROWS * BOARD_COLS);
-    for (int tries = 0; tries < 512; ++tries) {
-        unsigned ra = item_shuffle_next(&g->seed);
-        unsigned rb = item_shuffle_next(&g->seed);
-        int a = (int)(ra % cells);
-        int b = (int)(rb % cells);
-        if (a == b) continue;
+    int pos[MAX_CELLS];
+    gem_t colors[MAX_CELLS];
+    int n = 0;
 
-        cell_t p = { a / BOARD_COLS, a % BOARD_COLS };
-        cell_t q = { b / BOARD_COLS, b % BOARD_COLS };
-        if ((int)g->b.grid[p.r][p.c] >= (int)GEM_CROSS) continue;
-        if ((int)g->b.grid[q.r][q.c] >= (int)GEM_CROSS) continue;
+    /* 只收集普通宝石（GEM_R..GEM_B）；特效格不参加重排，s_fx 旁路表因此不动。 */
+    for (int r = 0; r < BOARD_ROWS; ++r) {
+        for (int c = 0; c < BOARD_COLS; ++c) {
+            gem_t v = g->b.grid[r][c];
+            if (v >= GEM_R && v <= GEM_B) {
+                pos[n] = r * BOARD_COLS + c;
+                colors[n] = v;
+                ++n;
+            }
+        }
+    }
+    if (n < 2) { g->seed = saved_seed; return 0; }
 
-        board_swap(&g->b, p, q);
+    /* 真正重排：把全部普通宝石的颜色做 Fisher–Yates 洗牌，再写回同样这些普通格。
+       不是随手换一对就算成功。每次候选都必须同时满足：
+         · 与洗牌前至少有 2 个位置不同（同色互换 / 没变化的结果被拒绝）
+         · match_scan 无现成三连
+         · board_has_move 为真（洗出新盘面仍然有解）
+       最多尝试 1024 次；失败回到原盘和原 seed。 */
+    for (int tries = 0; tries < 1024; ++tries) {
+        for (int i = n - 1; i > 0; --i) {
+            int j = (int)(item_shuffle_next(&g->seed) % (unsigned)(i + 1));
+            if (i != j) {
+                gem_t tmp = colors[i];
+                colors[i] = colors[j];
+                colors[j] = tmp;
+            }
+        }
+        for (int i = 0; i < n; ++i)
+            g->b.grid[pos[i] / BOARD_COLS][pos[i] % BOARD_COLS] = colors[i];
+
+        int changed = 0;
+        for (int r = 0; r < BOARD_ROWS; ++r)
+            for (int c = 0; c < BOARD_COLS; ++c)
+                if (g->b.grid[r][c] != orig.grid[r][c]) ++changed;
+
         match_result_t scan;
         match_scan(&g->b, &scan);
-        if (scan.cells.count == 0 && board_has_move(&g->b)) {
+        if (changed >= 2 && scan.cells.count == 0 && board_has_move(&g->b)) {
             log_append(&g->log, EV_SYSTEM, "使用洗牌券：重排棋盘（不扣步数）", 0);
             return 1;
         }
-        board_swap(&g->b, p, q);      /* 制造出三连了，换回再试 */
+
+        /* 本次候选不合格：恢复原盘和原颜色数组，重新整盘洗。 */
+        g->b = orig;
+        for (int i = 0; i < n; ++i)
+            colors[i] = orig.grid[pos[i] / BOARD_COLS][pos[i] % BOARD_COLS];
     }
-    g->seed = saved_seed;             /* 没洗成：种子也回原样 */
+    g->b = orig;
+    g->seed = saved_seed;
     return 0;
 }
 
